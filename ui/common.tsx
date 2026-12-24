@@ -14,6 +14,7 @@ export type Volume = {
 export type Library = { books: Volume[]; total: number };
 export type Scan = {
   host: string;
+  count?: number;
   at: number;
   device: string;
   version: string;
@@ -30,6 +31,9 @@ export type Device = {
   last?: number;
   file?: string;
   progress: number;
+  unit?: string;
+  found?: number;
+  eta?: number | null;
   error: string;
   done?: number;
   total?: number;

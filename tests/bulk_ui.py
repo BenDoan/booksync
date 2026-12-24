@@ -13,7 +13,7 @@ from unittest.mock import patch
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
 
-from booksync import metadata, store, sync
+from booksync import crossink, metadata, store, sync
 from booksync.app import app
 from booksync.epub import Book
 from tests.mock_reader import HOST, MockReader
@@ -57,14 +57,62 @@ def exercise(url, reader):
         page = browser.new_page()
         page.set_default_timeout(5000)
         page.goto(url)
+        search = page.get_by_label("Search title, author, or ISBN")
+        search.click()
+        assert (
+            search.evaluate("el=>getComputedStyle(el,'::placeholder').opacity") == "0"
+        )
+        search.fill("First")
+        page.locator(".volume").filter(has_text="First").first.click()
+        expect(page.get_by_text("≈ 1 page")).to_be_visible()
+        page.get_by_text("Look up", exact=True).click()
+        expect(page.get_by_label("Title for First", exact=True)).to_have_value(
+            "Updated 9780141439518"
+        )
+        expect(
+            page.locator(".comparison").first.get_by_role("checkbox")
+        ).to_be_checked()
+        page.get_by_label("Close", exact=True).click()
+        search.fill("")
+        store.ingest(fixture("Disposable"), "test")
+        search.fill("Disposable")
+        page.locator(".volume").filter(has_text="Disposable").first.click()
+        page.get_by_text("Delete book", exact=True).click()
+        page.get_by_text("Cancel", exact=True).click()
+        page.get_by_text("Delete book", exact=True).click()
+        page.get_by_text("Delete permanently").click()
+        expect(page.locator(".volume")).to_have_count(0)
+        assert store.listing("Disposable")["total"] == 0
+        search.fill("")
         page.get_by_text("Reader sync", exact=True).click()
         page.get_by_label("Reader IP address").fill(HOST)
+        release = threading.Event()
+        original = crossink.CrossInk.files
+
+        def slow_folder(dev, path):
+            if path == "/Inbox":
+                release.wait(10)
+            return original(dev, path)
+
+        reader.files["/Inbox"] = None
+        with patch.object(crossink.CrossInk, "files", slow_folder):
+            try:
+                page.get_by_text("Connect & scan").click()
+                expect(page.get_by_label("Scan progress")).to_have_attribute(
+                    "value", "0.5"
+                )
+                page.get_by_text("Cancel scan", exact=True).click()
+                expect(page.get_by_text("Cancelling…", exact=False)).to_be_visible()
+            finally:
+                release.set()
+            expect(page.get_by_text("Scan cancelled.", exact=False)).to_be_visible()
         page.get_by_text("Connect & scan").click()
         expect(page.get_by_role("heading", name="Xteink X3")).to_be_visible()
         expect(page.get_by_text("Missing · 4")).to_be_visible()
         page.get_by_text("Sync missing books").click()
         expect(page.get_by_text("Up to date · 4")).to_be_visible(timeout=15000)
         assert len(reader.uploads) == 4
+        assert not reader.downloads
         expect(page.get_by_text("Sync missing books")).to_be_disabled()
         page.get_by_text("Library health", exact=True).click()
         page.get_by_text("Bulk update").click()
@@ -81,7 +129,7 @@ def exercise(url, reader):
         page.get_by_label("Include Second").uncheck()
         page.set_viewport_size({"width": 390, "height": 844})
         page.get_by_text("Update 2 books").click()
-        expect(page.get_by_role("status")).to_have_text(
+        expect(page.get_by_role("dialog").get_by_role("status")).to_have_text(
             "2 saved · 1 failed · 1 skipped"
         )
         page.get_by_text("Review failed books").click()
@@ -150,7 +198,9 @@ def exercise(url, reader):
             title.fill("My title")
             assert not store.get(fifth)["isbn"]
             page.get_by_text("Update 1 book", exact=True).click()
-            expect(page.get_by_role("status")).to_contain_text("1 saved")
+            expect(page.get_by_role("dialog").get_by_role("status")).to_contain_text(
+                "1 saved"
+            )
         detail = store.detail(fifth)
         assert detail["title"] == "My title" and detail["isbn"] == "9780141439471"
         assert any(
@@ -166,7 +216,9 @@ def exercise(url, reader):
         page.get_by_text("Edit selected").click()
         page.get_by_label("Publisher for My title", exact=True).fill("My press")
         page.get_by_text("Update 1 book", exact=True).click()
-        expect(page.get_by_role("status")).to_contain_text("1 saved")
+        expect(page.get_by_role("dialog").get_by_role("status")).to_contain_text(
+            "1 saved"
+        )
         assert store.detail(fifth)["publisher"] == "My press"
         browser.close()
     for name, id in ids.items():

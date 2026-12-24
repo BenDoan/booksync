@@ -10,7 +10,7 @@ from urllib.parse import urlencode, urljoin, urlsplit
 import httpx
 
 from . import store as s
-from .epub import image, isbn
+from .epub import image, isbn, publication_date
 
 BASE = "https://openlibrary.org"
 COVERS = "https://covers.openlibrary.org"
@@ -176,7 +176,7 @@ def editions(work, page=1):
                     title=entry.get("title", ""),
                     isbn=edition_isbn(entry),
                     publisher=", ".join(entry.get("publishers") or []),
-                    date=entry.get("publish_date", ""),
+                    date=publication_date(entry.get("publish_date")),
                     language=languages(entry),
                     format=entry.get("physical_format", ""),
                 )
@@ -217,7 +217,7 @@ def lookup(raw):
         isbn=code,
         author=", ".join(authors),
         publisher=", ".join(item.get("publishers", [])),
-        date=item.get("publish_date", ""),
+        date=publication_date(item.get("publish_date")),
         description=desc.get("value", "") if isinstance(desc, dict) else desc,
         language=languages(item),
     )

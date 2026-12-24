@@ -173,6 +173,69 @@ class Storage(unittest.TestCase):
                 403,
             )
 
+    def test_pages_and_date(self):
+        data = Book(fixture(body="word " * 500)).rewrite(
+            {"date": "2025-01-02T23:00:00-07:00"}
+        )
+        id = s.ingest(data, "example")
+        self.assertEqual(s.detail(id)["date"], "2025-01-02")
+        self.assertEqual(s.pagination(id), dict(pages=3, estimated=True))
+        with patch.object(s, "Book", side_effect=AssertionError):
+            self.assertEqual(s.pagination(id)["pages"], 3)
+        marked = Book(
+            fixture(
+                body='<span epub:type="pagebreak"/>One<span role="doc-pagebreak"/>Two'
+            )
+        )
+        self.assertEqual(marked.pages(), dict(pages=2, estimated=False))
+        with TestClient(app) as api:
+            result = api.patch(
+                "/api/books/" + id,
+                json={
+                    "hash": s.get(id)["hash"],
+                    "fields": {"date": "1999-01-01T00:01:02Z"},
+                },
+            )
+            self.assertEqual(result.json()["date"], "1999-01-01")
+            self.assertEqual(api.get("/api/books/" + id + "/pages").json()["pages"], 3)
+
+    def test_delete_book(self):
+        id = s.ingest(fixture(), "book")
+        other = s.ingest(fixture("Another"), "other")
+        s.convert(id)
+        b = s.get(id)
+        copy = s.copy_path(b)
+        cover = s.ROOT / "covers" / b["cover"]
+        with s.db() as c:
+            c.execute(
+                "insert into jobs(kind,ref,status) values('send:reader',?,'failed')",
+                (id,),
+            )
+        sync.remember("reader", "/Island.epub", 14, b["hash"], id, b["hash"], "match")
+        with TestClient(app) as api:
+            url = "/api/books/" + id
+            self.assertEqual(
+                api.request("DELETE", url, json={"hash": "stale"}).status_code, 400
+            )
+            self.assertTrue((s.ROOT / b["path"]).exists())
+            self.assertEqual(
+                api.request("DELETE", url, json={"hash": b["hash"]}).status_code, 200
+            )
+            self.assertFalse(copy.exists())
+            self.assertFalse((s.ROOT / b["path"]).exists())
+            self.assertTrue(cover.exists())
+            self.assertEqual(s.listing("Island")["total"], 0)
+            self.assertFalse(sync.records("reader")["/Island.epub"]["book"])
+            with s.db() as c:
+                self.assertIsNone(
+                    c.execute("select 1 from jobs where ref=?", (id,)).fetchone()
+                )
+                self.assertIsNone(
+                    c.execute("select 1 from history where id=?", (id,)).fetchone()
+                )
+            s.delete_book(other, s.get(other)["hash"])
+            self.assertFalse(cover.exists())
+
     def test_balance_and_collisions(self):
         data = fixture()
         id = s.ingest(data, "x")
@@ -350,6 +413,59 @@ class ReaderTests(unittest.TestCase):
         epub = Book(self.reader.files[self.reader.uploads[0]])
         self.assertEqual(Image.open(io.BytesIO(epub.cover())).height, 792)
 
+    def test_filename_and_folder_dedup(self):
+        one = s.ingest(fixture("Shared Title", "Author A"), "a")
+        two = s.ingest(fixture("Shared Title", "Author B"), "b")
+        self.reader.files = {
+            "/Author A": None,
+            "/Author A/SHARED_Title.EPUB": b"unread",
+        }
+        sync.run_session("scan", HOST)
+        groups = sync.preview()["groups"]
+        self.assertEqual([x["id"] for x in groups["conflict"]], [one])
+        self.assertEqual([x["id"] for x in groups["missing"]], [two])
+        sync.run_session("send")
+        self.assertFalse(self.reader.downloads)
+        self.assertEqual(len(self.reader.uploads), 1)
+
+    def test_cancel_scan(self):
+        reader = self.reader
+        sync.run_session("scan", HOST)
+        before = s.setting("scan")
+        reader.files = {"/new": None, "/first.epub": b"no reads"}
+        reached = threading.Event()
+        release = threading.Event()
+        original = crossink.CrossInk.files
+
+        def delayed(dev, path):
+            if path == "/new":
+                reached.set()
+                release.wait(5)
+            return original(dev, path)
+
+        with TestClient(app) as api, patch.object(crossink.CrossInk, "files", delayed):
+            api.post("/api/device/send", json={}).raise_for_status()
+            try:
+                self.assertTrue(reached.wait(3))
+                state = api.get("/api/device").json()
+                self.assertEqual(
+                    (state["phase"], state["found"], state["done"], state["total"]),
+                    ("Scanning", 1, 1, 2),
+                )
+                self.assertEqual(state["progress"], 0.5)
+                self.assertIsNotNone(state["eta"])
+                api.post("/api/device/cancel", json={}).raise_for_status()
+            finally:
+                release.set()
+            app.state.transfer.join(3)
+            self.assertEqual(api.get("/api/device").json()["phase"], "Cancelled")
+            self.assertEqual(s.setting("scan"), before)
+            self.assertFalse(sync.preview()["groups"]["device"])
+            self.assertFalse(reader.downloads or reader.uploads)
+            self.assertEqual(api.post("/api/device/cancel", json={}).status_code, 400)
+        sync.run_session("scan", HOST)
+        self.assertEqual(len(sync.preview()["groups"]["device"]), 1)
+
     def test_travel(self):
         r = self.reader
         r.files["/旅"] = None
@@ -362,7 +478,7 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(len(sync.preview()["groups"]["device"]), 1)
         id = s.ingest(
             fixture(
-                title="Other title",
+                title="Dune #1",
                 body="The two travelers set out on foot early that morning toward the great forest beyond the hills",
             ),
             "x",
@@ -375,7 +491,9 @@ class ReaderTests(unittest.TestCase):
         self.assertFalse(r.uploads)
         r.files["/second.epub"] = fixture("second")
         sync.run_session("scan", HOST)
+        self.assertFalse(r.downloads)
         sync.review("/second.epub", "import")
+        self.assertEqual(r.downloads, ["/second.epub"])
         self.assertEqual(s.listing()["total"], 2)
         r.files["/third.epub"] = fixture("third")
         sync.run_session("scan", HOST)
@@ -436,11 +554,13 @@ class ReaderTests(unittest.TestCase):
     def test_travel_exact(self):
         data = fixture()
         self.reader.files["/phone.epub"] = data
+        self.reader.hashes["/phone.epub"] = sync.digest(data)
         sync.run_session("scan", HOST)
         id = s.ingest(data, "home")
         sync.run_session("send")
         groups = sync.preview()["groups"]
         self.assertEqual(len(groups["device"]), 1)
+        self.assertFalse(self.reader.downloads)
         self.assertTrue(groups["device"][0]["exact"])
         self.assertFalse(groups["missing"])
         sync.review("/phone.epub", "match", id)

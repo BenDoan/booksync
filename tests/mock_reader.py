@@ -21,6 +21,8 @@ class MockReader:
         self.mode = mode
         self.files = {}
         self.uploads = []
+        self.downloads = []
+        self.hashes = {}
         self.drop = False
         self.pause = None
         self.fail_scan = False
@@ -66,6 +68,7 @@ class MockReader:
                         [
                             dict(
                                 name=PurePosixPath(p).name,
+                                sha256=reader.hashes.get(p),
                                 isDirectory=v is None,
                                 size=0 if v is None else len(v) + reader.bad_size,
                             )
@@ -74,6 +77,7 @@ class MockReader:
                         ]
                     )
                 elif url.path == "/download":
+                    reader.downloads.append(path)
                     self.respond(reader.files[path])
                 else:
                     self.send_error(404)

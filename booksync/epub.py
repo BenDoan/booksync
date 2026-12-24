@@ -24,6 +24,15 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def publication_date(value):
+    # Preserve the publisher's calendar day, even across UTC offsets.
+    return re.sub(
+        r"^(\d{4}-\d\d-\d\d)(?:[Tt ]\d\d:\d\d.*|Z|[+-]\d\d:?\d\d)$",
+        r"\1",
+        (value or "").strip(),
+    )
+
+
 def isbn(value):
     raw = re.sub(r"[\s-]", "", value.upper().split(":")[-1])
     if re.fullmatch(r"\d{9}[0-9X]", raw):
@@ -120,6 +129,8 @@ class Book:
                 ]
             self.nodes[key] = nodes
             value = ", ".join(map(text, nodes if key == "author" else nodes[:1]))
+            if key == "date":
+                value = publication_date(value)
             self.fields[key] = (isbn(value) or value) if key == "isbn" else value
         legacy = self.meta.find("{*}meta[@name='cover']")
         cid = legacy.get("content") if legacy is not None else "cover"
@@ -220,13 +231,46 @@ class Book:
         copy(doc, body)
         return ET.tostring(body, method="html", encoding="unicode")
 
-    def fingerprint(self):
-        # Sample the body, skipping covers. Used only to suggest matches.
-        samples = []
-        for i in sorted({len(self.spine) * n // 5 for n in (1, 2, 3, 4)}):
-            root = html.fromstring(self.zip.read(self.spine[i]))
-            samples.append(" ".join(root.text_content().lower().split())[:4000])
-        return " ".join(samples)[:16000]
+    def pages(self):
+        # EPUB 3 navigation and EPUB 2 NCX can reference print pagination.
+        for item in self.manifest.findall("{*}item"):
+            nav = "nav" in item.get("properties", "").split()
+            if not nav and item.get("media-type") != "application/x-dtbncx+xml":
+                continue
+            try:
+                root = xml(self.zip.read(self.files[item.get("id")]))
+            except (KeyError, ET.XMLSyntaxError):
+                continue
+            if nav:
+                count = len(
+                    root.xpath(
+                        "//x:nav[contains(concat(' ',normalize-space(@epub:type),' '),' page-list ')]//x:a[@href]",
+                        namespaces={
+                            "x": "http://www.w3.org/1999/xhtml",
+                            "epub": "http://www.idpf.org/2007/ops",
+                        },
+                    )
+                )
+            else:
+                count = len(root.findall(".//{*}pageList/{*}pageTarget"))
+            if count:
+                return dict(pages=count, estimated=False)
+        words = breaks = 0
+        for path in self.spine:
+            try:
+                doc = html.fromstring(self.zip.read(path))
+            except ET.ParserError:
+                continue
+            for element in doc.xpath("//script|//style|//head"):
+                element.drop_tree()
+            for node in doc.iter():
+                if (
+                    "pagebreak" in node.get("epub:type", "").split()
+                    or "doc-pagebreak" in node.get("role", "").split()
+                ):
+                    breaks += 1
+            words += sum(len(part.split()) for part in doc.itertext())
+        return dict(pages=breaks or max(1, (words + 249) // 250), estimated=not breaks)
 
     def rewrite(self, changes=None, cover=None, optimize=False, *, version=VERSION):
         replacements = {}

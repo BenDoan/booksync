@@ -25,7 +25,7 @@ type Item = {
   author: string;
   id?: string;
   exact?: boolean;
-  suggestions?: { id: string; title: string }[];
+  suggestions?: { id: string; title: string; author: string }[];
 };
 const groupNames = {
   missing: "Missing",
@@ -48,6 +48,7 @@ export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
     version + (d.scan?.at || 0) + (d.busy ? 0 : d.done || 0),
   );
   const results = useData<Library>("books?q=" + encodeURIComponent(q));
+  const scanning = d.phase === "Scanning" || d.phase === "Cancelling";
   const online = d.phase === "Ready" && !d.busy;
   async function command(action: string, payload: object = {}) {
     try {
@@ -114,7 +115,36 @@ export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
             <AlertCircle /> {d.error} · Check Wi-Fi and scan again.
           </div>
         )}
-        {d.busy && (
+        {scanning ? (
+          <div className="scan-status">
+            <div className="between">
+              <strong role="status">
+                {d.phase === "Cancelling" ? "Cancelling…" : "Scanning"} ·{" "}
+                {d.done} of {d.total} {d.unit}
+                {d.unit === "folders"
+                  ? " known · " + (d.found || 0) + " EPUBs found"
+                  : ""}
+              </strong>
+              <button
+                disabled={d.phase === "Cancelling"}
+                onClick={() => command("cancel")}
+              >
+                Cancel scan
+              </button>
+            </div>
+            <progress aria-label="Scan progress" value={d.progress} max={1} />
+            <small>
+              {d.eta == null
+                ? "Estimating time…"
+                : d.eta < 1
+                  ? "Less than a second remaining"
+                  : d.eta < 60
+                    ? "About " + d.eta + "s remaining"
+                    : "About " + Math.ceil(d.eta / 60) + " min remaining"}{" "}
+              · {d.file}
+            </small>
+          </div>
+        ) : d.busy ? (
           <>
             <p>
               {d.phase} {d.file}{" "}
@@ -122,14 +152,26 @@ export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
             </p>
             <progress max={1} value={d.progress || undefined} />
           </>
-        )}
+        ) : d.phase === "Cancelled" ? (
+          <p role="status">
+            Scan cancelled.{" "}
+            {d.scan
+              ? "Showing the last complete scan."
+              : "Connect again to scan."}
+          </p>
+        ) : null}
       </section>
       <div className="between">
         <div>
           <h2>Sync preview</h2>
           <small>
             {d.scan
-              ? (online ? "Last scan" : "Cached scan") + " · " + when(d.scan.at)
+              ? (online ? "Last scan" : "Cached scan") +
+                " · " +
+                when(d.scan.at) +
+                (d.scan.count == null
+                  ? ""
+                  : " · " + d.scan.count + " EPUBs scanned")
               : "Connect to compare your library and reader."}
           </small>
         </div>
@@ -160,8 +202,8 @@ export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
           </div>
           {group === "device" && (
             <p>
-              Review books added while away. Confirm an exact match to link it
-              without another transfer.
+              Review files found on the reader. Match links an existing book.
+              Only Import downloads the EPUB.
             </p>
           )}
           {group === "conflict" && (
@@ -175,7 +217,8 @@ export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
               <div>
                 <b>{r.title}</b>
                 <small>
-                  {r.author} · {r.path}
+                  {r.author && r.author + " · "}
+                  {r.path}
                 </small>
               </div>
               {group === "device" && (
@@ -216,13 +259,16 @@ export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
           <h3>Match to a library book</h3>
           {item.suggestions?.map((v) => (
             <div key={v.id} className="line">
-              {v.title} · {item.exact ? "Exact match" : "Suggested"}
+              {v.title} · {v.author} ·{" "}
+              {item.exact ? "Exact match" : "Suggested"}
               <button onClick={() => resolve("match", v.id)}>Match</button>
             </div>
           ))}
           <label className="row">
             <Search />
             <input
+              type="search"
+              aria-label="Find a book"
               placeholder="Find a book"
               value={q}
               onChange={(e) => search(e.target.value)}

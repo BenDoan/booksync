@@ -945,3 +945,38 @@ header {
     font-size: 16px;
   }
 }
+input[type="search"]:focus::placeholder {
+  color: transparent;
+  opacity: 0;
+}
+.search:focus-within kbd,
+.search input::-webkit-search-cancel-button {
+  display: none;
+}
+.search:focus-within {
+  border-color: var(--green);
+}
+button.delete-book {
+  color: #9c3929;
+}
+button.danger {
+  background: #9c3929;
+  color: white;
+}
+.scan-status {
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
+.scan-status progress {
+  display: block;
+  margin: 10px 0;
+}
+.comparison > * {
+  min-width: 0;
+}
+.comparison label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}

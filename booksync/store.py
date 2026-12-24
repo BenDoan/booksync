@@ -8,7 +8,17 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from .epub import FIELDS, VERSION, X3_VERSION, Book, digest, image, isbn, safe
+from .epub import (
+    FIELDS,
+    VERSION,
+    X3_VERSION,
+    Book,
+    digest,
+    image,
+    isbn,
+    publication_date,
+    safe,
+)
 
 ROOT = Path(os.getenv("BOOKSYNC_DATA", "data")).resolve()
 lock = threading.RLock()
@@ -39,6 +49,7 @@ def init():
         create index if not exists by_isbn on books(isbn);
         create index if not exists by_title on books(title collate nocase,author collate nocase);
         create index if not exists by_copy on books(copy);
+        create table if not exists pagination(hash text primary key,pages int,estimated int);
         create table if not exists copies(hash text,version text,copy text,primary key(hash,version));
         create index if not exists by_variant on copies(copy);
         insert or ignore into copies select hash,version,copy from books where copy<>'';
@@ -51,6 +62,10 @@ def init():
         create table if not exists requests(url text primary key,status text,body blob,until real,attempt int);
         update jobs set status='queued' where status='running';
         """)
+        if "size" not in {
+            row["name"] for row in c.execute("pragma table_info(outgoing)")
+        }:
+            c.execute("alter table outgoing add column size integer")
         activate_copies(c, copy_version())
 
 
@@ -116,6 +131,7 @@ def get(id):
 def detail(id):
     book = get(id)
     del book["sample"]
+    book["date"] = publication_date(book["date"])
     with db() as c:
         book["history"] = [
             dict(r)
@@ -123,7 +139,80 @@ def detail(id):
                 "select * from history where id=? order by stamp desc", (id,)
             )
         ]
+    for entry in book["history"]:
+        if entry["field"] == "date":
+            for k in ("value", "previous"):
+                entry[k] = publication_date(entry[k])
     return book
+
+
+def pagination(id):
+    # Only a book opened for viewing needs a full text pass.
+    with lock, db() as c:
+        book = get(id)
+        if book["invalid"]:
+            raise ValueError("Unreadable EPUB")
+        sha = book["hash"]
+        row = c.execute(
+            "select pages,estimated from pagination where hash=?", (sha,)
+        ).fetchone()
+        if row:
+            return dict(pages=row[0], estimated=bool(row[1]))
+        data = (ROOT / book["path"]).read_bytes()
+    result = Book(data).pages()
+    with db() as c:
+        c.execute(
+            "insert or ignore into pagination select hash,?,? from books where id=? and hash=?",
+            (result["pages"], result["estimated"], id, sha),
+        )
+    return result
+
+
+def delete_book(id, expected_hash):
+    with lock:
+        b = get(id)
+        if expected_hash != b["hash"]:
+            raise ValueError("Reload this book before deleting")
+        path = ROOT / b["path"]
+        if path.exists() and digest(path.read_bytes()) != expected_hash:
+            raise ValueError("The EPUB changed on disk. Check it before deleting.")
+        # Keep the file available for rollback until SQLite commits.
+        staged = path.with_name("." + id + ".deleting")
+        if path.exists():
+            path.rename(staged)
+        try:
+            with db() as c:
+                c.execute("delete from jobs where ref=?", (id,))
+                c.execute("delete from outgoing where book=?", (id,))
+                c.execute(
+                    "update remote set book='',revision='',decision='' where book=?",
+                    (id,),
+                )
+                for table in ("history", "search", "books"):
+                    c.execute(f"delete from {table} where id=?", (id,))
+                c.execute("delete from pagination where hash=?", (expected_hash,))
+                c.execute("delete from copies where hash=?", (expected_hash,))
+                remove_cover = (
+                    b["cover"]
+                    and not c.execute(
+                        "select 1 from books where cover=?", (b["cover"],)
+                    ).fetchone()
+                )
+        except Exception:
+            if staged.exists():
+                staged.rename(path)
+            raise
+        staged.unlink(missing_ok=True)
+        for copy in (ROOT / "copies").glob(expected_hash + "-*.epub"):
+            copy.unlink(missing_ok=True)
+        if remove_cover:
+            (ROOT / "covers" / b["cover"]).unlink(missing_ok=True)
+        if not b["invalid"]:
+            for directory in (path.parent, path.parent.parent):
+                try:
+                    directory.rmdir()
+                except OSError:
+                    break
 
 
 def enqueue(c, kind, ref):
@@ -144,7 +233,7 @@ def ingest(data, filename, old=None, sources=None):
             if old:
                 raise ValueError("That file already belongs to another book")
             return found[0]
-        error = cover = sample = ""
+        error = cover = ""
         chapters = 0
         try:
             b = Book(data)
@@ -152,7 +241,6 @@ def ingest(data, filename, old=None, sources=None):
                 raise ValueError("Corrupt archive")
             fields = b.fields
             chapters = len(b.spine)
-            sample = b.fingerprint()
             pic = b.cover()
             if pic:
                 try:
@@ -212,7 +300,7 @@ def ingest(data, filename, old=None, sources=None):
                 old["added"] if old else now,
                 chapters,
                 cover,
-                sample,
+                "",
                 error,
                 bool(isbn(fields["isbn"])),
             ),

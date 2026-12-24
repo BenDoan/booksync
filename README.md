@@ -12,7 +12,7 @@ Use Python 3.11+ with venv and SQLite FTS5, Bash, and Node.js 22.12+ with npm. O
 
 The script creates a virtual environment, installs locked dependencies, builds the frontend and starts the app on all IPv4 interfaces (`0.0.0.0:8090`). The first build requires internet access. Subsequent launches check input hashes. Run one instance per data directory so there is a single owner of device and lookup queues.
 
-Use **Add books** or drop one or more EPUBs onto the page. Open a cover to read chapters, download the managed EPUB or edit its metadata. The browser reader displays text and local raster images with simplified formatting. Scripts, external content and publisher styles are excluded. Reading state is outside this version's scope.
+Use **Add books** or drop one or more EPUBs onto the page. Open a cover to read chapters, download the managed EPUB or edit its metadata. The browser reader displays text and local raster images with simplified formatting. Scripts, external content and publisher styles are excluded. Reading state is outside this version's scope. Page counts use EPUB page lists or page break markers. The ≈ symbol marks estimates based on 250 words per page. BookSync caches the count when you open the book. **Delete book** requires confirmation and permanently removes the library EPUB and its history. Copies on readers remain available.
 
 ## Debian service
 
@@ -44,7 +44,7 @@ For access through Tailscale Serve only, set `BOOKSYNC_HOST=127.0.0.1` in `/etc/
 - Back up the data directory while the service is stopped. The `library/Author/Title/Title.epub` files are portable. A short ID resolves name collisions. Metadata edits replace the file after validation. There is no archive of originals.
 - Keep `index.sqlite` for identity, provenance, jobs and sync decisions. Keep `covers/` for thumbnails. The `copies/` cache can be regenerated. Manage files through BookSync. External filesystem changes are not watched.
 - Each upload is limited to 256 MiB and 512 MiB expanded. Unreadable imports appear in **Library health** and are stored in `invalid/`. Validation checks ZIP integrity, package structure and reading order. It is not a full EPUB specification check.
-- **Look up** uses the [Open Library API](https://openlibrary.org/developers/api) and [Covers API](https://openlibrary.org/dev/docs/api/covers) on demand. All suggestions start selected. Uncheck any fields or cover you want to keep unchanged, then save. The persistent queue shares a request budget across all users, spaces starts by at least 1.1 seconds, waits at least 3.1 seconds after ISBN cover requests, honors Retry-After and caches successful lookups for seven days.
+- **Look up** uses the [Open Library API](https://openlibrary.org/developers/api) and [Covers API](https://openlibrary.org/dev/docs/api/covers) on demand. Single and bulk lookups show the same editable comparison. All suggested changes start selected. Uncheck any fields or cover you want to keep unchanged, then save. The persistent queue shares a request budget across all users, spaces starts by at least 1.1 seconds, waits at least 3.1 seconds after ISBN cover requests, honors Retry-After and caches successful lookups for seven days.
 
 ### Bulk metadata updates
 
@@ -59,10 +59,10 @@ Keep the tab open. BookSync saves one EPUB at a time and checks for edits made s
 ## Reader sync
 
 1. Open File Transfer on the X3 or X4 Pro and join the same network as the server, or use Calibre Wireless. Select **Reader sync → Discover** or enter the IP from the device. Discovery requires local UDP broadcast. HTTP uses port 80 and WebSocket uploads typically use port 81.
-2. Review the inventory. The first scan downloads unfamiliar EPUBs for matching. Later scans reuse path and size for efficiency. A same-size replacement at the same path can escape detection. If no serial is reported, assign a stable DHCP lease because the IP identifies the reader.
+2. Review the inventory. Scans read directory listings only. Progress and time estimates use the folders discovered so far, so totals can grow. **Cancel scan** stops after the current directory request and preserves the previous inventory. A same-size replacement at the same path can escape detection. If no serial is reported, assign a stable DHCP lease because the IP identifies the reader.
 3. **Sync missing books** scans again and sends unambiguous additions under `/Books/<initial>/`. Conversions fit JPEG and PNG images within 528 × 792 for X3 or 480 × 800 for X4 Pro, preserving aspect ratio and transparency. Updates are optional and leave the prior copy on the reader. Resolve remaining duplicate files manually. No reader files are automatically deleted.
 4. After a disconnect, reconnect and scan. Use **Library health → Retry failed jobs** for failed transfers. Interrupted writes are checked before resending. The service resumes queued files after restart.
-5. While travelling, use the reader's hotspot and upload page from your phone. Exit the open hotspot immediately afterward. Once home, scan and review **Device only**. Import, match or ignore each file. Exact copies are held for confirmation without another upload. ISBN and text similarity are suggestions.
+5. While travelling, use the reader's hotspot and upload page from your phone. Exit the open hotspot immediately afterward. Once home, scan and review **Device only**. Import, match or ignore each file. Exact copies are held for confirmation without another upload. BookSync uses SHA-256 when supplied, remembers known paths and sizes, and holds filename and folder matches for review. CrossInk normally omits hashes, so a renamed file can go undetected. Only **Import to library** downloads a reader EPUB.
 
 BookSync prepares copies for the last successfully scanned reader. Scan again when switching readers. Each model has its own cache, so switching back reuses prepared copies. With no previous scan, BookSync prepares X4 Pro copies.
 

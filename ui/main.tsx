@@ -116,6 +116,10 @@ function App() {
     </button>
   );
   const pages = Math.ceil((data?.total || 0) / 48);
+  useEffect(() => {
+    if (page && data && data.books.length === 0 && page >= pages)
+      setPage(Math.max(0, pages - 1));
+  }, [data, page, pages]);
   function change(v: string, k = "") {
     go(v);
     filter(k);
@@ -241,6 +245,8 @@ function App() {
             <Search />
             <input
               ref={query}
+              aria-label="Search title, author, or ISBN"
+              type="search"
               placeholder="Search title, author, or ISBN"
               value={q}
               onChange={(e) => {
