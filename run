@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+export npm_config_cache="${npm_config_cache:-$PWD/.build-npm}"
+export PIP_DISABLE_PIP_VERSION_CHECK=1
+fingerprint() { sha256sum "$@" | sha256sum | cut -d' ' -f1; }
+py=$(fingerprint requirements.txt)
+if [[ ! -x .venv/bin/python || $(cat .build-python 2>/dev/null || true) != "$py" ]]; then
+  python3 -m venv .venv
+  .venv/bin/python -m pip install -r requirements.txt
+  echo "$py" > .build-python
+fi
+js=$(fingerprint package*.json)
+if [[ ! -d node_modules || $(cat .build-js 2>/dev/null || true) != "$js" ]]; then
+  npm ci --no-audit --no-fund
+  echo "$js" > .build-js
+fi
+ui=$(fingerprint package*.json index.html tsconfig.json public/* ui/*)
+if [[ ! -f dist/index.html || $(cat .build-ui 2>/dev/null || true) != "$ui" ]]; then
+  npm run build
+  echo "$ui" > .build-ui
+fi
+exec .venv/bin/python -m uvicorn booksync.app:app --host "${BOOKSYNC_HOST:-127.0.0.1}" --port "${BOOKSYNC_PORT:-8090}" --no-proxy-headers

@@ -1,0 +1,161 @@
+import React, { useEffect, useState } from "react";
+import { X, BookOpen } from "lucide-react";
+
+export type Volume = {
+  id: string;
+  title: string;
+  author: string;
+  cover: string;
+  isbn: string;
+  invalid: string;
+  copy: string;
+  isbn_ok: number;
+};
+export type Library = { books: Volume[]; total: number };
+export type Scan = {
+  host: string;
+  at: number;
+  device: string;
+  version: string;
+};
+export function readerName(scan?: Scan) {
+  return scan
+    ? "Xteink " + scan.device.replace(/^Xteink[ -]*/i, "")
+    : "Xteink reader";
+}
+export type Device = {
+  phase: string;
+  scan?: Scan;
+  busy: boolean;
+  last?: number;
+  file?: string;
+  progress: number;
+  error: string;
+  done?: number;
+  total?: number;
+};
+export const when = (time?: number) =>
+  time ? new Date(time * 1000).toLocaleString() : "Never";
+export const labels: Record<string, string> = {
+  invalid: "Invalid EPUBs",
+  covers: "Missing covers",
+  isbn: "Missing or invalid ISBNs",
+  duplicates: "Possible duplicates",
+  failed: "Failed jobs",
+  ready: "Device-ready books",
+};
+export async function api<T>(
+  url: string,
+  body?: unknown,
+  method = "POST",
+): Promise<T> {
+  const form = body instanceof FormData;
+  const r = await fetch(
+    "/api/" + url,
+    body === undefined
+      ? {}
+      : {
+          method,
+          headers: form ? {} : { "Content-Type": "application/json" },
+          body: form ? body : JSON.stringify(body),
+        },
+  );
+  if (!r.ok)
+    throw Error(
+      (await r.json().catch(() => null))?.detail ||
+        "Request failed. Please retry.",
+    );
+  return r.json();
+}
+export function useData<T>(url: string, version = 0, interval = 0) {
+  const [data, set] = useState<T>();
+  useEffect(() => {
+    let active = true,
+      t: number;
+    async function load() {
+      try {
+        const v = await api<T>(url);
+        if (active) set(v);
+      } catch (e) {
+        if (active) notify(String(e));
+      } finally {
+        if (active && interval) t = window.setTimeout(load, interval);
+      }
+    }
+    load();
+    return () => {
+      active = false;
+      clearTimeout(t);
+    };
+  }, [url, version, interval]);
+  return data;
+}
+export function notify(msg: string) {
+  window.dispatchEvent(new CustomEvent("notice", { detail: msg }));
+}
+export function Modal({
+  children,
+  close,
+  wide = false,
+  busy = false,
+}: {
+  children: React.ReactNode;
+  close: () => void;
+  wide?: boolean;
+  busy?: boolean;
+}) {
+  useEffect(() => {
+    if (busy) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [close, busy]);
+  return (
+    <div
+      className="shade"
+      onMouseDown={(e) => {
+        if (!busy && e.target === e.currentTarget) close();
+      }}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        className={"modal " + (wide ? "wide" : "")}
+      >
+        <button
+          aria-label="Close"
+          disabled={busy}
+          className="icon close"
+          onClick={close}
+        >
+          <X />
+        </button>
+        {children}
+      </section>
+    </div>
+  );
+}
+export function Cover({ b }: { b: Volume }) {
+  return (
+    <div className="cover">
+      {b.cover ? (
+        <img loading="lazy" src={"/api/cover/" + b.cover} alt="" />
+      ) : (
+        <div
+          className="blank"
+          style={{
+            background: ["#29605b", "#a65d43", "#46667b", "#897041"][
+              parseInt(b.id[0], 16) % 4
+            ],
+          }}
+        >
+          <BookOpen />
+          <strong>{b.title}</strong>
+          <small>{b.author}</small>
+        </div>
+      )}
+    </div>
+  );
+}

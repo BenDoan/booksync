@@ -1,0 +1,212 @@
+"""Reader and metadata end-to-end checks. Build the UI and install Playwright + Chromium first."""
+
+import os
+import shutil
+import socket
+import tempfile
+import threading
+import time
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+import uvicorn
+from playwright.sync_api import expect, sync_playwright
+
+from booksync import metadata, store, sync
+from booksync.app import app
+from booksync.epub import Book
+from tests.mock_reader import HOST, MockReader
+from tests.test_booksync import fixture
+
+
+def lookup(code):
+    if code == "OL12M":
+        return {
+            "fields": {"title": "Edition title", "isbn": "9780141439471"},
+            "url": "https://openlibrary.org/books/OL12M.json",
+            "cover": "",
+        }
+    if code == "1234":
+        raise ValueError("Invalid ISBN")
+    return {
+        "fields": {"title": "Updated " + code, "publisher": "New press", "isbn": code},
+        "url": "https://example.org/" + code,
+        "cover": "",
+    }
+
+
+def exercise(url, reader):
+    ids = {}
+    for title, code in [
+        ("First", "9780141439518"),
+        ("Second", "9780141439846"),
+        ("Third", ""),
+        ("Fourth", ""),
+    ]:
+        data = Book(fixture(title)).rewrite(
+            {"isbn": code, "publisher": "Original press"}
+        )
+        ids[title] = store.ingest(data, title)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(
+            executable_path=None
+            if os.getenv("GITHUB_ACTIONS")
+            else shutil.which("chromium")
+        )
+        page = browser.new_page()
+        page.set_default_timeout(5000)
+        page.goto(url)
+        page.get_by_text("Reader sync", exact=True).click()
+        page.get_by_label("Reader IP address").fill(HOST)
+        page.get_by_text("Connect & scan").click()
+        expect(page.get_by_role("heading", name="Xteink X3")).to_be_visible()
+        expect(page.get_by_text("Missing · 4")).to_be_visible()
+        page.get_by_text("Sync missing books").click()
+        expect(page.get_by_text("Up to date · 4")).to_be_visible(timeout=15000)
+        assert len(reader.uploads) == 4
+        expect(page.get_by_text("Sync missing books")).to_be_disabled()
+        page.get_by_text("Library health", exact=True).click()
+        page.get_by_text("Bulk update").click()
+        page.get_by_text("Select ISBNs on page").click()
+        page.get_by_label("ISBN for Third").fill("9780141321004")
+        page.get_by_label("ISBN for Fourth").fill("1234")
+        page.get_by_text("Look up selected").click()
+        expect(page.get_by_text("Update 3 books")).to_be_enabled()
+        assert store.get(ids["First"])["title"] == "First"
+        page.get_by_text("Clear all").click()
+        expect(page.get_by_text("Update 0 books")).to_be_disabled()
+        page.get_by_text("Select all").click()
+        page.locator(".bulk-tools").get_by_text("Publisher").click()
+        page.get_by_label("Include Second").uncheck()
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.get_by_text("Update 2 books").click()
+        expect(page.get_by_role("status")).to_have_text(
+            "2 saved · 1 failed · 1 skipped"
+        )
+        page.get_by_text("Review failed books").click()
+        expect(page.get_by_label("ISBN for Fourth")).to_have_value("1234")
+        expect(page.locator(".batch-book input:checked")).to_have_count(1)
+        page.get_by_label("Close", exact=True).click()
+        with store.db() as db:
+            db.executemany(
+                "insert into books(id,title,author,invalid,isbn,isbn_ok,added) values(?,?,?,'','9780141439518',1,0)",
+                [(str(i), f"Extra {i}", "Sample") for i in range(51)],
+            )
+            db.execute(
+                "insert into search select id,title,author,isbn,publisher from books where added=0"
+            )
+        page.get_by_text("Bulk update").click()
+        page.get_by_label("ISBN for Fourth").fill("9780141439471")
+        page.get_by_label("Find books").fill("Extra")
+        expect(page.locator(".batch-book")).to_have_count(48)
+        page.get_by_text("Select all", exact=True).click()
+        expect(page.get_by_text("52 selected")).to_be_visible()
+        page.get_by_text("Next", exact=True).click()
+        expect(page.locator(".batch-book input:checked")).to_have_count(3)
+        page.get_by_label("Find books").fill("")
+        expect(page.get_by_label("ISBN for Fourth")).to_have_value("9780141439471")
+        page.get_by_text("Clear", exact=True).click()
+        page.get_by_text("Select all", exact=True).click()
+        expect(page.get_by_text("55 selected")).to_be_visible()
+        expect(page.get_by_text("Look up selected")).to_be_enabled()
+        page.get_by_text("Clear", exact=True).click()
+        page.get_by_label("Close", exact=True).click()
+        fifth = store.ingest(Book(fixture("Fifth")).rewrite({"isbn": ""}), "Fifth")
+        page.get_by_text("Bulk update").click()
+        page.get_by_label("Find books").fill("Fifth")
+        page.get_by_text("Fifth", exact=True).click()
+        with (
+            patch.object(
+                metadata,
+                "search",
+                return_value={
+                    "works": [{"id": "OL1W", "title": "Fifth", "author": "Writer"}],
+                    "more": False,
+                },
+            ),
+            patch.object(
+                metadata,
+                "editions",
+                return_value={
+                    "editions": [
+                        {"id": "OL11M", "title": "First edition"},
+                        {
+                            "id": "OL12M",
+                            "title": "Second edition",
+                            "isbn": "9780141439471",
+                        },
+                    ],
+                    "more": False,
+                },
+            ),
+        ):
+            page.get_by_text("Look up selected").click()
+            page.get_by_text("Choose edition", exact=True).click()
+            expect(page.get_by_text("Update 0 books")).to_be_disabled()
+            page.get_by_text("Use edition").nth(1).click()
+            title = page.get_by_label("Title for Fifth", exact=True)
+            expect(title).to_have_value("Edition title")
+            title.fill("My title")
+            assert not store.get(fifth)["isbn"]
+            page.get_by_text("Update 1 book", exact=True).click()
+            expect(page.get_by_role("status")).to_contain_text("1 saved")
+        detail = store.detail(fifth)
+        assert detail["title"] == "My title" and detail["isbn"] == "9780141439471"
+        assert any(
+            h["field"] == "isbn" and "OL12M" in h["url"] for h in detail["history"]
+        )
+        assert any(
+            h["field"] == "title" and h["source"] == "Manual" for h in detail["history"]
+        )
+        page.get_by_label("Close", exact=True).click()
+        page.get_by_text("Bulk update").click()
+        page.get_by_label("Find books").fill("My title")
+        page.get_by_text("My title", exact=True).click()
+        page.get_by_text("Edit selected").click()
+        page.get_by_label("Publisher for My title", exact=True).fill("My press")
+        page.get_by_text("Update 1 book", exact=True).click()
+        expect(page.get_by_role("status")).to_contain_text("1 saved")
+        assert store.detail(fifth)["publisher"] == "My press"
+        browser.close()
+    for name, id in ids.items():
+        record = store.detail(id)
+        book = Book((store.ROOT / record["path"]).read_bytes())
+        assert book.fields["publisher"] == "Original press"
+        if name in ("First", "Third"):
+            assert book.fields["title"] == "Updated " + record["isbn"]
+            assert any(
+                h["field"] == "title" and h["source"] == "Open Library"
+                for h in record["history"]
+            )
+        else:
+            assert book.fields["title"] == name
+    assert store.health()["isbn"] == 1
+
+
+if __name__ == "__main__":
+    with (
+        tempfile.TemporaryDirectory() as root,
+        patch.object(store, "ROOT", Path(root)),
+        patch.object(metadata, "lookup", lookup),
+        closing(MockReader(model="X3")) as reader,
+        patch.object(sync, "CrossInk", reader.client),
+        socket.socket() as sock,
+    ):
+        sock.bind(("127.0.0.1", 0))
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+        thread = threading.Thread(
+            target=server.run, kwargs={"sockets": [sock]}, daemon=True
+        )
+        thread.start()
+        try:
+            for _ in range(100):
+                if server.started:
+                    break
+                time.sleep(0.05)
+            assert server.started
+            exercise(f"http://127.0.0.1:{sock.getsockname()[1]}", reader)
+            print("X3 sync and bulk update browser checks passed")
+        finally:
+            server.should_exit = True
+            thread.join(5)

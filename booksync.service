@@ -1,0 +1,25 @@
+[Unit]
+Description=BookSync personal EPUB library
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=booksync
+Group=booksync
+WorkingDirectory=/opt/booksync
+StateDirectory=booksync
+Environment=BOOKSYNC_DATA=/var/lib/booksync
+EnvironmentFile=-/etc/default/booksync
+ExecStart=/bin/bash /opt/booksync/run
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=90
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

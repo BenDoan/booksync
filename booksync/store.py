@@ -1,0 +1,301 @@
+import json
+import os
+import sqlite3
+import tempfile
+import threading
+import time
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+
+from .epub import FIELDS, VERSION, X3_VERSION, Book, digest, image, isbn, safe
+
+ROOT = Path(os.getenv("BOOKSYNC_DATA", "data")).resolve()
+lock = threading.RLock()
+
+
+@contextmanager
+def db():
+    conn = sqlite3.connect(ROOT / "index.sqlite", timeout=20)
+    conn.row_factory = sqlite3.Row
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def init():
+    for name in ("library", "covers", "copies", "invalid"):
+        (ROOT / name).mkdir(exist_ok=True, parents=True)
+    with db() as c:
+        c.executescript("""
+        pragma journal_mode=WAL;
+        create table if not exists books(
+          id text primary key, title text, author text, isbn text, publisher text, language text,
+          date text, description text, path text unique, hash text unique, added real, chapters int,
+          cover text, sample text, invalid text, isbn_ok int, copy text default '', version text default '');
+        create virtual table if not exists search using fts5(id unindexed,title,author,isbn,publisher, tokenize='unicode61 remove_diacritics 2');
+        create index if not exists by_isbn on books(isbn);
+        create index if not exists by_title on books(title collate nocase,author collate nocase);
+        create index if not exists by_copy on books(copy);
+        create table if not exists copies(hash text,version text,copy text,primary key(hash,version));
+        create index if not exists by_variant on copies(copy);
+        insert or ignore into copies select hash,version,copy from books where copy<>'';
+        create table if not exists history(id text, field text, value text, previous text, source text, url text, stamp real);
+        create index if not exists by_book on history(id,stamp);
+        create table if not exists jobs(kind text, ref text, status text, error text default '', primary key(kind,ref));
+        create table if not exists settings(key text primary key,value text);
+        create table if not exists outgoing(device text,path text,hash text,book text,revision text,primary key(device,path));
+        create table if not exists remote(device text,path text,size int,hash text,book text,revision text,decision text,info text,primary key(device,path));
+        create table if not exists requests(url text primary key,status text,body blob,until real,attempt int);
+        update jobs set status='queued' where status='running';
+        """)
+        activate_copies(c, copy_version())
+
+
+def copy_version(scan=None):
+    if scan is None:
+        scan = setting("scan", {})
+    return X3_VERSION if scan.get("device") == "X3" else VERSION
+
+
+def activate_copies(c, version):
+    # books.copy is the ready indicator for the last scanned reader.
+    c.execute(
+        """update books set copy=coalesce(
+            (select copy from copies where hash=books.hash and version=?), ''
+        ), version=? where invalid='' and version<>?""",
+        (version, version, version),
+    )
+    c.execute(
+        """insert or ignore into jobs(kind,ref,status)
+        select 'convert',id,'queued' from books where invalid='' and copy=''""",
+    )
+
+
+def save_scan(c, scan):
+    version = copy_version(scan)
+    if version != copy_version():
+        # A running worker may still be clearing its job after releasing the lock.
+        c.execute("delete from jobs where kind='convert'")
+        activate_copies(c, version)
+    c.execute("insert or replace into settings values('scan',?)", (json.dumps(scan),))
+
+
+def setting(key, default=None):
+    with db() as c:
+        row = c.execute("select value from settings where key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+
+def put(key, value):
+    with db() as c:
+        c.execute(
+            "insert or replace into settings values(?,?)", (key, json.dumps(value))
+        )
+
+
+def atomic(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(data)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    os.replace(tmp.name, path)
+
+
+def get(id):
+    with db() as c:
+        row = c.execute("select * from books where id=?", (id,)).fetchone()
+        if not row:
+            raise ValueError("Book not found")
+        return dict(row)
+
+
+def detail(id):
+    book = get(id)
+    del book["sample"]
+    with db() as c:
+        book["history"] = [
+            dict(r)
+            for r in c.execute(
+                "select * from history where id=? order by stamp desc", (id,)
+            )
+        ]
+    return book
+
+
+def enqueue(c, kind, ref):
+    c.execute(
+        "insert or replace into jobs(kind,ref,status) values(?,?,'queued')", (kind, ref)
+    )
+
+
+def ingest(data, filename, old=None, sources=None):
+    sha = digest(data)
+    id = old["id"] if old else uuid.uuid4().hex
+    with lock, db() as c:
+        found = c.execute(
+            "select id from books where hash=? or hash in (select hash from copies where copy=?)",
+            (sha, sha),
+        ).fetchone()
+        if found and found[0] != id:
+            if old:
+                raise ValueError("That file already belongs to another book")
+            return found[0]
+        error = cover = sample = ""
+        chapters = 0
+        try:
+            b = Book(data)
+            if b.zip.testzip():
+                raise ValueError("Corrupt archive")
+            fields = b.fields
+            chapters = len(b.spine)
+            sample = b.fingerprint()
+            pic = b.cover()
+            if pic:
+                try:
+                    thumb = image(pic, (420, 630))
+                except (OSError, ValueError):
+                    pass  # An unsupported cover need not disqualify an otherwise readable book.
+                else:
+                    cover = digest(pic)
+                    atomic(ROOT / "covers" / cover, thumb)
+        except Exception as exc:
+            if old:
+                raise ValueError("Could not validate updated EPUB") from exc
+            error = str(exc) or "Unreadable EPUB"
+            fields = dict.fromkeys(FIELDS, "")
+        fields["title"] = fields["title"] or Path(filename).stem or "Untitled"
+        fields["author"] = fields["author"] or "Unknown"
+        title = safe(fields["title"])
+        folder = Path("library") / safe(fields["author"]) / title
+        path = (
+            folder / (title + ".epub")
+            if not error
+            else Path("invalid") / (id + ".epub")
+        )
+        if (ROOT / path).exists() and str(path) != (old or {}).get("path"):
+            path = folder / (title + "-" + id[:8] + ".epub")
+            if (ROOT / path).exists() and str(path) != (old or {}).get("path"):
+                raise ValueError("Path already in use")
+        now = time.time()
+        values = {**fields, "cover": cover}
+        for k, v in values.items():
+            prev = (old or {}).get(k, "")
+            if v != prev:
+                source, url = (sources or {}).get(k, ("Manual" if old else "EPUB", ""))
+                c.execute(
+                    "insert into history values(?,?,?,?,?,?,?)",
+                    (id, k, v, prev, source, url, now),
+                )
+        c.execute("delete from search where id=?", (id,))
+        c.execute(
+            "insert into search values(?,?,?,?,?)",
+            (
+                id,
+                fields["title"],
+                fields["author"],
+                fields["isbn"],
+                fields["publisher"],
+            ),
+        )
+        c.execute(
+            """insert or replace into books(id,title,author,isbn,publisher,language,date,description,path,hash,added,chapters,cover,sample,invalid,isbn_ok)
+        values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                id,
+                *[fields[k] for k in FIELDS],
+                str(path),
+                sha,
+                old["added"] if old else now,
+                chapters,
+                cover,
+                sample,
+                error,
+                bool(isbn(fields["isbn"])),
+            ),
+        )
+        if not error:
+            enqueue(c, "convert", id)
+        atomic(ROOT / path, data)
+        c.commit()
+        if old and old["path"] != str(path):
+            (ROOT / old["path"]).unlink(missing_ok=True)
+    return id
+
+
+def copy_path(book, version=None):
+    return (
+        ROOT / "copies" / (book["hash"] + "-" + (version or copy_version()) + ".epub")
+    )
+
+
+def convert(id):
+    with lock:
+        book = get(id)
+        version = copy_version()
+        path = copy_path(book, version)
+        if not path.exists():
+            data = (ROOT / book["path"]).read_bytes()
+            atomic(path, Book(data).rewrite(optimize=True, version=version))
+        sha = digest(path.read_bytes())
+        with db() as c:
+            c.execute(
+                "insert or replace into copies values(?,?,?)",
+                (book["hash"], version, sha),
+            )
+            c.execute(
+                "update books set copy=?,version=? where id=? and hash=?",
+                (sha, version, id, book["hash"]),
+            )
+
+
+FILTERS = {
+    "invalid": "invalid<>''",
+    "covers": "invalid='' and cover=''",
+    "isbn": "invalid='' and isbn_ok=0",
+    "duplicates": """invalid='' and (isbn_ok and isbn in (select isbn from books where isbn_ok group by isbn having count(*)>1)
+      or (title collate nocase,author collate nocase) in (select title,author from books where invalid='' group by title collate nocase,author collate nocase having count(*)>1))""",
+    "failed": "id in (select ref from jobs where status='failed')",
+    "ready": "copy<>''",
+}
+
+
+def listing(query="", scope="", page=0, sort="recent"):
+    import re
+
+    where = FILTERS.get(scope, "1")
+    args = []
+    words = re.findall(r"\w+", isbn(query) or query)[:12]
+    if words:
+        where += " and id in (select id from search where search match ?)"
+        args.append(" ".join('"' + w + '"*' for w in words))
+    order = {"title": "title collate nocase", "author": "author collate nocase"}.get(
+        sort, "added desc"
+    )
+    with db() as c:
+        total = c.execute("select count(*) from books where " + where, args).fetchone()[
+            0
+        ]
+        rows = c.execute(
+            f"select id,title,author,cover,invalid,isbn,isbn_ok,copy from books where {where} order by {order},id limit 48 offset ?",
+            [*args, page * 48],
+        )
+        return {"total": total, "books": [dict(r) for r in rows]}
+
+
+def health():
+    with db() as c:
+        counts = {
+            k: c.execute("select count(*) from books where " + v).fetchone()[0]
+            for k, v in FILTERS.items()
+        }
+        fails = [dict(r) for r in c.execute("select * from jobs where status='failed'")]
+        return dict(
+            counts,
+            total=c.execute("select count(*) from books").fetchone()[0],
+            jobs=fails,
+            failed=len(fails),
+        )

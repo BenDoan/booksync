@@ -1,0 +1,241 @@
+import { useState } from "react";
+import {
+  Tablet,
+  RefreshCw,
+  ArrowUpFromLine,
+  Wifi,
+  Search,
+  AlertCircle,
+} from "lucide-react";
+import {
+  api,
+  Device,
+  Library,
+  Modal,
+  notify,
+  readerName,
+  Scan,
+  useData,
+  when,
+} from "./common";
+
+type Item = {
+  title: string;
+  path: string;
+  author: string;
+  id?: string;
+  exact?: boolean;
+  suggestions?: { id: string; title: string }[];
+};
+const groupNames = {
+  missing: "Missing",
+  unchanged: "Up to date",
+  outdated: "Outdated",
+  device: "Device only",
+  conflict: "Conflicts",
+};
+type Group = keyof typeof groupNames;
+type Preview = { scan: Scan; groups: Record<Group, Item[]> };
+export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
+  const [host, set] = useState(d.scan?.host || ""),
+    [group, tab] = useState<Group>("missing"),
+    [item, review] = useState<Item>(),
+    [q, search] = useState(""),
+    [version, reload] = useState(0),
+    [limit, more] = useState(50);
+  const preview = useData<Preview>(
+    "preview",
+    version + (d.scan?.at || 0) + (d.busy ? 0 : d.done || 0),
+  );
+  const results = useData<Library>("books?q=" + encodeURIComponent(q));
+  const online = d.phase === "Ready" && !d.busy;
+  async function command(action: string, payload: object = {}) {
+    try {
+      await api("device/" + action, payload);
+      refresh();
+      reload(version + 1);
+      review(undefined);
+      search("");
+    } catch (e) {
+      notify(String(e));
+    }
+  }
+  function resolve(action: string, id?: string) {
+    command("review", { path: item?.path, action, id });
+  }
+  return (
+    <>
+      <h1>Reader sync</h1>
+      <section className="panel device">
+        <div className="row">
+          <div className="tile">
+            <Tablet />
+          </div>
+          <div>
+            <h3>{readerName(d.scan)}</h3>
+            <small>
+              {d.scan
+                ? "CrossInk " + d.scan.version + " · " + d.scan.host
+                : "CrossInk · Wi-Fi"}
+            </small>
+          </div>
+          <span className={"pill " + (online ? "online" : "")}>{d.phase}</span>
+        </div>
+        <p>
+          Open File Transfer or Calibre Wireless on your reader and join the
+          home network.
+        </p>
+        <div className="row">
+          <button
+            className="primary"
+            disabled={d.busy}
+            onClick={() => command("scan", { host: "" })}
+          >
+            <Wifi />
+            Discover
+          </button>
+          <input
+            placeholder="Reader IP address"
+            aria-label="Reader IP address"
+            value={host}
+            onChange={(e) => set(e.target.value)}
+          />
+          <button
+            disabled={!host || d.busy}
+            onClick={() => command("scan", { host: host.trim() })}
+          >
+            <RefreshCw />
+            Connect & scan
+          </button>
+        </div>
+        <p>Last contact · {when(d.last || d.scan?.at)}</p>
+        {d.error && (
+          <div className="warning">
+            <AlertCircle /> {d.error} · Check Wi-Fi and scan again.
+          </div>
+        )}
+        {d.busy && (
+          <>
+            <p>
+              {d.phase} {d.file}{" "}
+              {d.total ? " · " + d.done + " of " + d.total : ""}
+            </p>
+            <progress max={1} value={d.progress || undefined} />
+          </>
+        )}
+      </section>
+      <div className="between">
+        <div>
+          <h2>Sync preview</h2>
+          <small>
+            {d.scan
+              ? (online ? "Last scan" : "Cached scan") + " · " + when(d.scan.at)
+              : "Connect to compare your library and reader."}
+          </small>
+        </div>
+        <button
+          className="primary"
+          disabled={!online || !preview?.groups.missing.length}
+          onClick={() => command("send")}
+        >
+          <ArrowUpFromLine />
+          Sync missing books
+        </button>
+      </div>
+      {preview && d.scan && (
+        <>
+          <div className="tabs">
+            {(Object.keys(groupNames) as Group[]).map((k) => (
+              <button
+                key={k}
+                className={group === k ? "chosen" : ""}
+                onClick={() => {
+                  tab(k);
+                  more(50);
+                }}
+              >
+                {groupNames[k]} · {preview.groups[k].length}
+              </button>
+            ))}
+          </div>
+          {group === "device" && (
+            <p>
+              Review books added while away. Confirm an exact match to link it
+              without another transfer.
+            </p>
+          )}
+          {group === "conflict" && (
+            <p>
+              Check for duplicate files on your reader or match a device-only
+              book before syncing.
+            </p>
+          )}
+          {preview.groups[group].slice(0, limit).map((r, i) => (
+            <div key={i} className="line">
+              <div>
+                <b>{r.title}</b>
+                <small>
+                  {r.author} · {r.path}
+                </small>
+              </div>
+              {group === "device" && (
+                <button disabled={d.busy} onClick={() => review(r)}>
+                  Review
+                </button>
+              )}
+              {group === "outdated" && (
+                <button
+                  disabled={!online}
+                  onClick={() => command("update", { id: r.id })}
+                >
+                  Send updated copy
+                </button>
+              )}
+            </div>
+          ))}
+          {!preview.groups[group].length && <p>No books in this group.</p>}
+          {preview.groups[group].length > limit && (
+            <button onClick={() => more(limit + 50)}>Show more</button>
+          )}
+        </>
+      )}
+      {item && (
+        <Modal close={() => review(undefined)}>
+          <h2>{item.title}</h2>
+          <p>{item.path}</p>
+          <div className="row">
+            <button
+              disabled={!online}
+              className="primary"
+              onClick={() => resolve("import")}
+            >
+              Import to library
+            </button>
+            <button onClick={() => resolve("ignore")}>Ignore</button>
+          </div>
+          <h3>Match to a library book</h3>
+          {item.suggestions?.map((v) => (
+            <div key={v.id} className="line">
+              {v.title} · {item.exact ? "Exact match" : "Suggested"}
+              <button onClick={() => resolve("match", v.id)}>Match</button>
+            </div>
+          ))}
+          <label className="row">
+            <Search />
+            <input
+              placeholder="Find a book"
+              value={q}
+              onChange={(e) => search(e.target.value)}
+            />
+          </label>
+          {results?.books.map((b) => (
+            <div className="line" key={b.id}>
+              {b.title} · {b.author}
+              <button onClick={() => resolve("match", b.id)}>Match</button>
+            </div>
+          ))}
+        </Modal>
+      )}
+    </>
+  );
+}

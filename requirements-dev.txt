@@ -1,0 +1,4 @@
+-r requirements.txt
+EbookLib==0.21
+ruff==0.17.8
+playwright==1.62.0

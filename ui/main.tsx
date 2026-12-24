@@ -1,0 +1,473 @@
+import { useEffect, useState, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  LibraryBig,
+  ListChecks,
+  HeartPulse,
+  Tablet,
+  Plus,
+  Search,
+  LayoutGrid,
+  List,
+  ChevronLeft,
+  ChevronRight,
+  ArrowRight,
+  ArrowUpDown,
+  UploadCloud,
+  CheckCircle2,
+  RefreshCw,
+  X,
+  Menu,
+  BookMarked,
+} from "lucide-react";
+import "@fontsource-variable/dm-sans";
+import "@fontsource/newsreader/500.css";
+import "./style.css";
+import {
+  readerName,
+  Cover,
+  Device,
+  Library,
+  api,
+  useData,
+  labels,
+  notify,
+} from "./common";
+import { Devices } from "./device";
+import { BulkUpdate } from "./bulk";
+import { BookModal } from "./book";
+
+type Health = {
+  jobs: { kind: string; ref: string; error: string }[];
+  total: number;
+  ready: number;
+} & Record<string, number>;
+function Illustration() {
+  return (
+    <svg viewBox="0 0 330 185" width="295" aria-hidden="true">
+      <circle cx="163" cy="86" r="78" fill="#e4eee6" />
+      <circle cx="208" cy="45" r="24" fill="#eab760" />
+      <path
+        d="M75 145 Q13 67 48 76 Q67 76 75 145M70 145Q18 147 25 126Q33 113 70 145M256 151 Q297 63 307 90 Q310 111 256 151M260 152Q308 120 307 143Q304 155 260 152"
+        fill="#9ebfb0"
+      />
+      <path
+        d="M257 148Q265 89 285 59M274 82Q253 43 269 44Q281 47 274 82M279 73Q308 37 308 56Q304 68 279 73"
+        stroke="#357064"
+        strokeWidth="3"
+        fill="#357064"
+      />
+      <ellipse cx="163" cy="162" rx="144" ry="6" fill="#d7e1d9" />
+      {[
+        ["#214f48", 69, 133, 184],
+        ["#d97a50", 85, 103, 155],
+        ["#daa444", 60, 74, 177],
+      ].map(([c, x, y, w], i) => (
+        <g
+          key={i}
+          transform={`translate(${x},${y}) rotate(${i === 2 ? -5 : 0})`}
+        >
+          <rect width={w} height="29" rx="8" fill={String(c)} />
+          <path d={`M${w} 4h-54q-10 11 0 21h54`} fill="#fff6de" />
+          <path d={`M${w} 10h-46m0 8h46`} stroke="#dfcfaf" />
+          <path
+            d="M18 1v27m4-27v27m58-14h19"
+            stroke="#f5ddac"
+            strokeWidth="2"
+          />
+        </g>
+      ))}
+      <path fill="#2f7667" d="M202 83l15-1v35l-8-7-7 8z" />
+      <path
+        d="M96 35h16m-8-8v16M56 58h10m-5-5v10M244 20h10m-5-5v10"
+        stroke="#d98b47"
+        strokeWidth="3"
+      />
+    </svg>
+  );
+}
+function App() {
+  const [view, go] = useState("Library"),
+    [scope, filter] = useState(""),
+    [q, search] = useState(""),
+    [sort, order] = useState("recent"),
+    [page, setPage] = useState(0),
+    [list, toggle] = useState(false);
+  const [version, reload] = useState(0),
+    [bulk, setBulk] = useState(false),
+    [id, open] = useState(""),
+    [msg, say] = useState(""),
+    [upload, status] = useState(""),
+    [drag, drop] = useState(false),
+    [menu, expand] = useState(false);
+  const input = useRef<HTMLInputElement>(null),
+    query = useRef<HTMLInputElement>(null);
+  const refresh = () => reload((v) => v + 1);
+  const device = useData<Device>("device", version, 1200);
+  const health = useData<Health>("health", version, 5000);
+  const data = useData<Library>(
+    "books?" + new URLSearchParams({ q, scope, page: String(page), sort }),
+    version + (health?.ready || 0),
+  );
+  const bulkButton = (
+    <button className="primary" onClick={() => setBulk(true)}>
+      <ListChecks />
+      Bulk update
+    </button>
+  );
+  const pages = Math.ceil((data?.total || 0) / 48);
+  function change(v: string, k = "") {
+    go(v);
+    filter(k);
+    setPage(0);
+    search("");
+    expand(false);
+    window.scrollTo(0, 0);
+  }
+  useEffect(() => {
+    let t: number;
+    const handle = (e: Event) => {
+      say((e as CustomEvent).detail);
+      clearTimeout(t);
+      t = window.setTimeout(() => say(""), 5500);
+    };
+    function key(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key === "k") {
+        e.preventDefault();
+        query.current?.focus();
+      }
+    }
+    window.addEventListener("notice", handle);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("notice", handle);
+      window.removeEventListener("keydown", key);
+      clearTimeout(t);
+    };
+  }, []);
+  async function add(files: FileList) {
+    let bad = 0,
+      ok = 0;
+    for (const f of Array.from(files)) {
+      status(
+        "Importing " + (ok + bad + 1) + " of " + files.length + " · " + f.name,
+      );
+      const form = new FormData();
+      form.append("file", f);
+      try {
+        const b = await api<VolumeResult>("books", form);
+        if (b.invalid) bad++;
+        else ok++;
+      } catch {
+        bad++;
+      }
+    }
+    status("");
+    refresh();
+    change("Library");
+    notify(
+      ok +
+        " processed" +
+        (bad
+          ? " · " + bad + " unreadable or unsupported. Check library health."
+          : ""),
+    );
+  }
+  const select = () => input.current?.click();
+  const nav = [
+    ["Library", LibraryBig],
+    ["Library health", HeartPulse],
+    ["Reader sync", Tablet],
+  ] as const;
+  const online = device?.phase === "Ready";
+  return (
+    <div
+      className="app"
+      onDragOver={(e) => {
+        e.preventDefault();
+        drop(true);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        drop(false);
+        if (!upload) add(e.dataTransfer.files);
+      }}
+    >
+      <aside className={menu ? "show" : ""}>
+        <div className="brand">
+          <BookMarked size={30} />
+          BookSync
+          <button className="mobile icon" onClick={() => expand(false)}>
+            <X />
+          </button>
+        </div>
+        <nav>
+          {nav.map(([v, I]) => (
+            <button
+              key={v}
+              onClick={() => change(v)}
+              className={view === v ? "active" : ""}
+            >
+              <I />
+              {v}
+              {v === "Library" && <small>{health?.total || 0}</small>}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebottom">
+          <button onClick={() => change("Reader sync")}>
+            <Tablet />
+            <div>
+              {readerName(device?.scan)}
+              <small>
+                <i className={online ? "live" : ""} />
+                {device?.phase || "Offline"}
+              </small>
+            </div>
+            <ChevronRight />
+          </button>
+        </div>
+      </aside>
+      <div className="content">
+        <div className="top">
+          <button
+            className="mobile icon"
+            onClick={() => expand(true)}
+            aria-label="Open menu"
+          >
+            <Menu />
+          </button>
+          <label className="search">
+            <Search />
+            <input
+              ref={query}
+              placeholder="Search title, author, or ISBN"
+              value={q}
+              onChange={(e) => {
+                if (view !== "Library") change("Library");
+                search(e.target.value);
+                setPage(0);
+              }}
+            />
+            {q ? (
+              <button
+                aria-label="Clear"
+                className="icon"
+                onClick={() => search("")}
+              >
+                <X />
+              </button>
+            ) : (
+              <kbd>⌘ K</kbd>
+            )}
+          </label>
+          <input
+            type="file"
+            accept=".epub"
+            multiple
+            hidden
+            ref={input}
+            onChange={(e) => {
+              if (e.target.files?.length) add(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <button className="primary" onClick={select} disabled={!!upload}>
+            <Plus />
+            Add books
+          </button>
+        </div>
+        <main>
+          {view === "Library" && (
+            <>
+              <div className="between">
+                <div className="row">
+                  <h1>{labels[scope] || "Library"}</h1>
+                  <span className="count">
+                    {data?.total ?? 0} {data?.total === 1 ? "book" : "books"}
+                  </span>
+                  {scope && (
+                    <button
+                      className="icon"
+                      aria-label="Remove filter"
+                      onClick={() => filter("")}
+                    >
+                      <X />
+                    </button>
+                  )}
+                </div>
+                <div className="row controls">
+                  {scope && scope !== "invalid" && bulkButton}
+                  <label className="sort">
+                    <ArrowUpDown />
+                    <select
+                      aria-label="Sort"
+                      value={sort}
+                      onChange={(e) => {
+                        order(e.target.value);
+                        setPage(0);
+                      }}
+                    >
+                      <option value="recent">Recently added</option>
+                      <option value="title">Title</option>
+                      <option value="author">Author</option>
+                    </select>
+                  </label>
+                  <div className="switch">
+                    <button
+                      aria-label="Grid view"
+                      className={!list ? "chosen" : ""}
+                      onClick={() => toggle(false)}
+                    >
+                      <LayoutGrid />
+                    </button>
+                    <button
+                      aria-label="List view"
+                      className={list ? "chosen" : ""}
+                      onClick={() => toggle(true)}
+                    >
+                      <List />
+                    </button>
+                  </div>
+                </div>
+              </div>
+              {data &&
+                !data.total &&
+                (!scope && !q ? (
+                  <button className="empty" onClick={select}>
+                    <Illustration />
+                    <h2>Start your library</h2>
+                    <p>
+                      Drop EPUB files here or choose books from your computer.
+                    </p>
+                    <span className="btn">
+                      <UploadCloud />
+                      Choose EPUBs
+                    </span>
+                  </button>
+                ) : (
+                  <p>No books match this filter.</p>
+                ))}
+              <div className={list ? "list" : "grid"}>
+                {data?.books.map((b) => (
+                  <button
+                    className="volume"
+                    key={b.id}
+                    onClick={() => open(b.id)}
+                  >
+                    <Cover b={b} />
+                    <div>
+                      <b>{b.title}</b>
+                      <small>{b.author}</small>
+                      {b.invalid && (
+                        <span className="warning">Invalid EPUB</span>
+                      )}
+                    </div>
+                    {list && <small>{b.isbn}</small>}
+                    {list && b.copy && <CheckCircle2 />}
+                  </button>
+                ))}
+              </div>
+              {pages > 1 && (
+                <footer>
+                  <button
+                    disabled={!page}
+                    onClick={() => {
+                      setPage(page - 1);
+                      window.scrollTo(0, 0);
+                    }}
+                  >
+                    <ChevronLeft />
+                    Previous
+                  </button>
+                  {page + 1} / {pages}
+                  <button
+                    disabled={page + 1 >= pages}
+                    onClick={() => {
+                      setPage(page + 1);
+                      window.scrollTo(0, 0);
+                    }}
+                  >
+                    Next
+                    <ChevronRight />
+                  </button>
+                </footer>
+              )}
+            </>
+          )}
+          {view === "Library health" && health && (
+            <>
+              <div className="between">
+                <h1>Library health</h1>
+                {bulkButton}
+              </div>
+              <p>
+                {health.total} books · {health.ready} prepared for{" "}
+                {device?.scan ? readerName(device.scan) : "your reader"}
+              </p>
+              <div className="metrics">
+                {Object.entries(labels).map(([k, v]) => (
+                  <button key={k} onClick={() => change("Library", k)}>
+                    <span>{v}</span>
+                    <h2>{health[k]}</h2>
+                    <ArrowRight />
+                  </button>
+                ))}
+              </div>
+              {!!health.jobs.length && (
+                <>
+                  <div className="between">
+                    <h2>Failed jobs</h2>
+                    <button
+                      onClick={() =>
+                        api("retry", {})
+                          .then(refresh)
+                          .catch((e) => notify(String(e)))
+                      }
+                    >
+                      <RefreshCw />
+                      Retry failed jobs
+                    </button>
+                  </div>
+                  {health.jobs.map((j) => (
+                    <button
+                      key={j.kind + j.ref}
+                      className="line"
+                      onClick={() => open(j.ref)}
+                    >
+                      {j.kind} · {j.error}
+                    </button>
+                  ))}
+                </>
+              )}
+            </>
+          )}
+          {view === "Reader sync" && device && (
+            <Devices d={device} refresh={refresh} />
+          )}
+        </main>
+      </div>
+      {bulk && (
+        <BulkUpdate
+          initialScope={scope}
+          initialQuery={q}
+          close={() => setBulk(false)}
+          refresh={refresh}
+        />
+      )}
+      {id && <BookModal id={id} close={() => open("")} refresh={refresh} />}
+      {drag && (
+        <div className="drop" onDragLeave={() => drop(false)}>
+          Drop EPUBs to import
+        </div>
+      )}
+      {(upload || msg) && (
+        <div className="toast" role="status">
+          {upload || msg}
+        </div>
+      )}
+    </div>
+  );
+}
+type VolumeResult = { invalid: string };
+createRoot(document.getElementById("root")!).render(<App />);

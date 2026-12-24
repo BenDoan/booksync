@@ -1,0 +1,242 @@
+"""All Open Library traffic, including redirects and cover bytes, shares one queue."""
+
+import email.utils
+import json
+import os
+import re
+import time
+from urllib.parse import urlencode, urljoin, urlsplit
+
+import httpx
+
+from . import store as s
+from .epub import image, isbn
+
+BASE = "https://openlibrary.org"
+COVERS = "https://covers.openlibrary.org"
+TTL = 7 * 86400
+
+
+def cached(url, redirects=0):
+    if redirects > 5:
+        raise ValueError("Too many redirects from Open Library")
+    with s.db() as c:
+        row = c.execute("select * from requests where url=?", (url,)).fetchone()
+        if not row or (row["status"] != "pending" and row["until"] < time.time()):
+            c.execute(
+                "insert or replace into requests values(?,'pending',null,0,0)", (url,)
+            )
+            return None
+        if row["status"] == "redirect":
+            target = row["body"].decode()
+        elif row["status"] == "failed":
+            raise ValueError("Open Library unavailable. Try again later.")
+        else:
+            return row["body"]
+    return cached(target, redirects + 1)
+
+
+def retry_after(value):
+    try:
+        return max(0, int(value))
+    except ValueError:
+        try:
+            return max(
+                0, email.utils.parsedate_to_datetime(value).timestamp() - time.time()
+            )
+        except (ValueError, TypeError, OverflowError):
+            return 0
+
+
+def tick():
+    now = time.time()
+    if s.setting("next_request", 0) > now:
+        return
+    with s.db() as c:
+        row = c.execute(
+            "select * from requests where status='pending' and until<=? order by rowid limit 1",
+            (now,),
+        ).fetchone()
+    if not row:
+        return
+    url = row["url"]
+    delay = 1.1
+    if url.startswith(COVERS + "/b/isbn"):
+        # ISBN-keyed covers have a separate 100 requests per five minutes limit.
+        delay = 3.1
+    attempt = row["attempt"] + 1
+    status, body, until = "done", b"", now + TTL
+    s.put("next_request", now + delay)
+    try:
+        response = httpx.get(
+            url,
+            headers={
+                "User-Agent": (
+                    "BookSync/1.0 " + os.getenv("BOOKSYNC_CONTACT", "")
+                ).strip()
+            },
+            timeout=15,
+        )
+        delay = max(delay, retry_after(response.headers.get("Retry-After", "")))
+        if response.is_redirect:
+            target = urljoin(url, response.headers["location"])
+            parsed = urlsplit(target)
+            if (
+                parsed.scheme != "https"
+                or parsed.hostname
+                not in {
+                    "openlibrary.org",
+                    "covers.openlibrary.org",
+                    "archive.org",
+                    "www.archive.org",
+                }
+                or target == url
+            ):
+                raise ValueError("Unsupported redirect")
+            status, body = "redirect", target.encode()
+        elif response.status_code != 404:
+            response.raise_for_status()
+            body = response.content
+            if urlsplit(url).path.endswith(".json"):
+                json.loads(body)
+            else:
+                image(body, (64, 64))
+    except Exception:
+        status = "pending" if attempt < 4 else "failed"
+        until = time.time() + max(delay, 2**attempt if attempt < 4 else 60)
+    s.put("next_request", time.time() + delay)
+    with s.db() as c:
+        c.execute(
+            "update requests set status=?,body=?,until=?,attempt=? where url=?",
+            (status, body, until, attempt, url),
+        )
+
+
+def search(title, author="", page=1):
+    title, author = title.strip(), author.strip()
+    if not title or page < 1:
+        raise ValueError("Enter a title to search")
+    params = {"title": title}
+    if author and author.casefold() != "unknown":
+        params["author"] = author
+    params.update(fields="key,title,author_name,edition_count", limit=10, page=page)
+    data = cached(f"{BASE}/search.json?{urlencode(params)}")
+    if data is None:
+        return {"pending": True}
+    result = json.loads(data or b"{}")
+    works = []
+    for work in result.get("docs", []):
+        key = work.get("key", "").split("/")[-1]
+        if re.fullmatch(r"OL[0-9]+W", key):
+            works.append(
+                dict(
+                    id=key,
+                    title=work.get("title", title),
+                    author=", ".join(work.get("author_name", [])),
+                    count=work.get("edition_count"),
+                )
+            )
+    total = result.get("numFound", result.get("num_found", 0))
+    return dict(works=works, more=page * 10 < total)
+
+
+def edition_isbn(item):
+    for key in ("isbn_13", "isbn_10"):
+        for value in item.get(key) or []:
+            if isinstance(value, str) and (code := isbn(value)):
+                return code
+    return ""
+
+
+def languages(item):
+    return ", ".join(
+        lang["key"].split("/")[-1]
+        for lang in item.get("languages") or []
+        if isinstance(lang, dict) and lang.get("key")
+    )
+
+
+def editions(work, page=1):
+    if not re.fullmatch(r"OL[0-9]+W", work) or page < 1:
+        raise ValueError("Invalid Open Library work or page")
+    # Read each edition record separately from the work-level search aggregates.
+    data = cached(
+        f"{BASE}/works/{work}/editions.json?limit=20&offset={(page - 1) * 20}"
+    )
+    if data is None:
+        return {"pending": True}
+    result = json.loads(data or b"{}")
+    options = []
+    for entry in result.get("entries", []):
+        key = entry.get("key", "").split("/")[-1]
+        if re.fullmatch(r"OL[0-9]+M", key):
+            options.append(
+                dict(
+                    id=key,
+                    title=entry.get("title", ""),
+                    isbn=edition_isbn(entry),
+                    publisher=", ".join(entry.get("publishers") or []),
+                    date=entry.get("publish_date", ""),
+                    language=languages(entry),
+                    format=entry.get("physical_format", ""),
+                )
+            )
+    return dict(editions=options, more=page * 20 < result.get("size", 0))
+
+
+def lookup(raw):
+    # Keep an explicit edition ID through preview, cover retrieval and save.
+    edition = re.fullmatch(r"OL[0-9]+M", raw)
+    code = isbn(raw)
+    if edition:
+        url = f"{BASE}/books/{raw}.json"
+    elif code:
+        url = f"{BASE}/isbn/{code}.json"
+    else:
+        raise ValueError("Enter a valid ISBN-10 or ISBN-13")
+    data = cached(url)
+    if data is None:
+        return {"pending": True}
+    if not data:
+        raise ValueError("No Open Library record found for this book")
+    item = json.loads(data)
+    if edition:
+        code = edition_isbn(item)
+    authors = []
+    for entry in item.get("authors", [])[:8]:
+        key = entry.get("author", entry).get("key", "")
+        if re.fullmatch(r"/authors/OL\d+A", key):
+            author = cached(BASE + key + ".json")
+            if author is None:
+                return {"pending": True}
+            if author:
+                authors.append(json.loads(author).get("name", ""))
+    desc = item.get("description", "")
+    fields = dict(
+        title=item.get("title", ""),
+        isbn=code,
+        author=", ".join(authors),
+        publisher=", ".join(item.get("publishers", [])),
+        date=item.get("publish_date", ""),
+        description=desc.get("value", "") if isinstance(desc, dict) else desc,
+        language=languages(item),
+    )
+    ids = [i for i in item.get("covers", []) if isinstance(i, int) and i > 0]
+    cover = (
+        f"{COVERS}/b/id/{ids[0]}-L.jpg?default=false"
+        if ids
+        else f"{COVERS}/b/isbn/{code}-L.jpg?default=false"
+    )
+    if not ids and not code:
+        cover = ""
+    try:
+        pic = cached(cover) if cover else b""
+    except ValueError:
+        pic = b""
+    if pic is None:
+        return {"pending": True}
+    return dict(
+        fields={k: v for k, v in fields.items() if v},
+        url=url,
+        cover=cover if pic else "",
+    )
