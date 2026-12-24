@@ -12,8 +12,8 @@ At home, open **File Transfer → Join a Network** or **Calibre Wireless** on th
 | --- | --- |
 | Discover | Broadcast `hello` over UDP to port 8134. The reply includes the WebSocket port. Allow manual IP entry if discovery fails. |
 | Identify | HTTP port 80, `GET /api/status`. Show model, firmware and IP. The serial can be `Not found`. |
-| Inventory | Walk `GET /api/files?path=/` recursively. Entries include names, sizes and directory flags. No content hashes are supplied. |
-| Retrieve | `GET /download?path=…` with a URL-encoded file path. |
+| Inventory | Walk `GET /api/files?path=/` recursively. Entries include names, sizes and directory flags. Standard listings omit hashes. BookSync accepts optional SHA-256 values and never downloads EPUBs while scanning. |
+| Explicit import | `GET /download?path=…` with a URL-encoded file path. |
 | Send | Create missing directories with `POST /mkdir`. Upload one file at a time over WebSocket port 81. |
 
 Send `START:<filename>:<bytes>:<directory>`, wait for `READY`, then send binary chunks. Use `PROGRESS:<received>:<total>` for the UI. Wait for `DONE` and check the destination size. On disconnect or `ERROR`, inspect the destination before retrying.

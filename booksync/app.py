@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import metadata, sync
 from . import store as s
-from .epub import FIELDS, LIMIT, Book, isbn, mime
+from .epub import FIELDS, LIMIT, Book, isbn, mime, publication_date
 
 log = logging.getLogger("booksync")
 
@@ -74,7 +74,7 @@ def device_worker(stop):
                 raise ValueError("Reader changed")
             if sync.state["phase"] == "Offline":
                 sync.run_session("reconnect")
-            if sync.state["phase"] != "Interrupted":
+            if sync.state["phase"] not in ("Interrupted", "Cancelled"):
                 sync.state.update(phase="Ready", last=time.time(), error="")
         except Exception:
             sync.state.update(phase="Offline")
@@ -151,6 +151,22 @@ def detail(id: str):
     return s.detail(id)
 
 
+@app.get("/api/books/{id}/pages")
+def pages(id: str):
+    return s.pagination(id)
+
+
+@app.delete("/api/books/{id}")
+def delete_book(id: str, payload: dict):
+    if not sync.mutex.acquire(False):
+        raise HTTPException(409, "Reader busy. Try again after sync.")
+    try:
+        s.delete_book(id, payload.get("hash"))
+    finally:
+        sync.mutex.release()
+    return {}
+
+
 @app.get("/api/books/{id}/file")
 def download(id: str):
     b = s.get(id)
@@ -212,6 +228,8 @@ def edit(id: str, payload: dict):
             for k, v in payload.get("fields", {}).items()
             if k in FIELDS and isinstance(v, str) and b[k] != v
         }
+        if "date" in changes:
+            changes["date"] = publication_date(changes["date"])
         if changes.get("isbn"):
             changes["isbn"] = isbn(changes["isbn"])
             if not changes["isbn"]:
@@ -248,7 +266,14 @@ def device():
     return {
         **sync.state,
         "busy": sync.state["phase"]
-        in ("Connecting", "Scanning", "Preparing", "Uploading"),
+        in (
+            "Connecting",
+            "Scanning",
+            "Cancelling",
+            "Finalizing",
+            "Preparing",
+            "Uploading",
+        ),
         "scan": snapshot or None,
     }
 
@@ -260,6 +285,9 @@ def preview():
 
 @app.post("/api/device/{action}")
 def action(action: str, payload: dict):
+    if action == "cancel":
+        sync.cancel_scan()
+        return {}
     if action not in ("scan", "send", "update", "resume", "review"):
         raise ValueError("Invalid command")
     if not sync.mutex.acquire(False):
@@ -270,14 +298,17 @@ def action(action: str, payload: dict):
         finally:
             sync.mutex.release()
         return {}
-    sync.state.update(phase="Connecting", error="")
+    sync.state.update(
+        phase="Connecting", error="", file="", done=0, total=0, progress=0
+    )
 
     def execute():
         try:
             sync.run_session(
                 action, payload.get("host", ""), payload.get("id", ""), app.state.stop
             )
-            sync.state.update(phase="Ready", file="", progress=0, last=time.time())
+            if sync.state["phase"] != "Cancelled":
+                sync.state.update(phase="Ready", file="", progress=0, last=time.time())
         except Exception as exc:
             sync.state.update(phase="Interrupted", error=str(exc) or type(exc).__name__)
         finally:

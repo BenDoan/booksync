@@ -7,16 +7,30 @@ import {
   History,
   Search,
   Check,
+  Trash2,
 } from "lucide-react";
 import { api, Cover, Modal, notify, useData, when } from "./common";
 
-import {
-  names,
-  lookupMetadata,
-  type Detail,
-  type Match,
-  type Fields,
-} from "./metadata";
+import { names, lookupMetadata, type Detail, type Fields } from "./metadata";
+import { apply, EditFields, proposal, type Proposal } from "./comparison";
+
+function PageCount({ id }: { id: string }) {
+  const count = useData<{ pages: number; estimated: boolean }>(
+    "books/" + id + "/pages",
+  );
+  if (!count) return null;
+  return (
+    <span
+      title={
+        count.estimated ? "Estimated at 250 words per page" : "EPUB pagination"
+      }
+    >
+      {" "}
+      · {count.estimated ? "≈ " : ""}
+      {count.pages} {count.pages === 1 ? "page" : "pages"}
+    </span>
+  );
+}
 function Reader({ b, close }: { b: Detail; close: () => void }) {
   const [idx, set] = useState(0);
   const [size, font] = useState(20);
@@ -96,19 +110,20 @@ function Editor({
     Object.fromEntries(names.map((k) => [k, b[k]])) as Fields,
   );
   const [code, lookup] = useState(b.isbn),
-    [candidate, show] = useState<Match>(),
-    [selected, pick] = useState<string[]>([]),
+    [candidate, show] = useState<Proposal>(),
+    [confirming, confirm] = useState(false),
     [busy, wait] = useState(""),
     [reading, read] = useState(false);
   const source = (k: string) => b.history.find((h) => h.field === k)?.source;
   async function find() {
     wait("Looking up…");
-    show(undefined);
-    pick([]);
+
     try {
       const m = await lookupMetadata(code);
-      show(m);
-      pick([...Object.keys(m.fields), ...(m.cover ? ["cover"] : [])]);
+      const edits = Object.fromEntries(
+        names.filter((k) => fields[k] !== b[k]).map((k) => [k, fields[k]]),
+      );
+      show(proposal(b, code.trim(), m, { ...edits, ...candidate?.edits }));
     } catch (e) {
       notify(String(e));
     } finally {
@@ -118,21 +133,9 @@ function Editor({
   async function save(e: React.FormEvent) {
     e.preventDefault();
     wait("Saving…");
-    const updated = { ...fields };
-    if (candidate)
-      for (const k of names)
-        if (selected.includes(k)) updated[k] = candidate.fields[k] || fields[k];
     try {
-      await api(
-        "books/" + b.id,
-        {
-          fields: updated,
-          hash: b.hash,
-          code: candidate ? code.trim() : "",
-          selected,
-        },
-        "PATCH",
-      );
+      if (candidate) await apply(candidate);
+      else await api("books/" + b.id, { fields, hash: b.hash }, "PATCH");
       refresh();
       close();
       notify("Metadata saved to EPUB");
@@ -143,31 +146,47 @@ function Editor({
     }
   }
   if (reading) return <Reader b={b} close={() => read(false)} />;
-  function option(k: string, value: React.ReactNode) {
-    return (
-      <label className="choice">
-        <input
-          type="checkbox"
-          checked={selected.includes(k)}
-          onChange={() =>
-            pick(
-              selected.includes(k)
-                ? selected.filter((v) => v !== k)
-                : [...selected, k],
-            )
-          }
-        />
-        {value}
-        {source(k) === "Manual" && <small>Replaces manual edit</small>}
-      </label>
-    );
+  async function remove() {
+    wait("Deleting…");
+    try {
+      await api("books/" + b.id, { hash: b.hash }, "DELETE");
+      refresh();
+      close();
+      notify("Book deleted from library");
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      wait("");
+    }
   }
+  if (confirming)
+    return (
+      <Modal busy={!!busy} close={() => confirm(false)}>
+        <h2>Delete book?</h2>
+        <p>
+          This permanently deletes <strong>{b.title}</strong>, its EPUB and
+          metadata history from BookSync. Copies on your reader stay in place.
+        </p>
+        <footer>
+          <button disabled={!!busy} onClick={() => confirm(false)}>
+            Cancel
+          </button>
+          <button className="danger" disabled={!!busy} onClick={remove}>
+            <Trash2 />
+            {busy || "Delete permanently"}
+          </button>
+        </footer>
+      </Modal>
+    );
   return (
-    <Modal close={close}>
+    <Modal close={close} wide={!!candidate} busy={busy === "Saving…"}>
       <div className="bookhead">
         <Cover b={b} />
         <div>
-          <small>EPUB · {b.chapters} chapters</small>
+          <small>
+            EPUB · {b.chapters} {b.chapters === 1 ? "chapter" : "chapters"}
+            {!b.invalid && <PageCount id={b.id} />}
+          </small>
           <h2>{b.title}</h2>
           <p>{b.author}</p>
           <div className="row">
@@ -181,6 +200,14 @@ function Editor({
               <Download />
               EPUB
             </a>
+            <button
+              disabled={!!busy}
+              className="delete-book"
+              onClick={() => confirm(true)}
+            >
+              <Trash2 />
+              Delete book
+            </button>
           </div>
         </div>
       </div>
@@ -197,8 +224,8 @@ function Editor({
               placeholder="ISBN-10 or ISBN-13"
               onChange={(e) => {
                 lookup(e.target.value);
+                if (candidate) set({ ...fields, ...candidate.edits });
                 show(undefined);
-                pick([]);
               }}
             />
             <button type="button" disabled={!code || !!busy} onClick={find}>
@@ -206,45 +233,33 @@ function Editor({
               {busy || "Look up"}
             </button>
           </div>
-          {candidate && (
+          {candidate ? (
             <>
-              <p>Uncheck any suggestions you want to skip before saving.</p>
-              {candidate.cover &&
-                option(
-                  "cover",
-                  <>
-                    <img
-                      width="56"
-                      src={
-                        "/api/lookup/" +
-                        encodeURIComponent(code.trim()) +
-                        "/cover"
-                      }
-                    />
-                    Use this cover
-                  </>,
-                )}
+              <p>
+                Compare &amp; edit fields. Only checked changes will be saved.
+              </p>
+              <EditFields p={candidate} disabled={!!busy} change={show} />
             </>
+          ) : (
+            <div className="fields">
+              {names.map((k) => (
+                <div key={k} className={k === "description" ? "full" : ""}>
+                  <label>
+                    {k === "isbn" ? "ISBN" : k} <small>{source(k)}</small>
+                    {React.createElement(
+                      k === "description" ? "textarea" : "input",
+                      {
+                        value: fields[k],
+                        disabled: !!busy,
+                        onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
+                          set({ ...fields, [k]: e.target.value }),
+                      },
+                    )}
+                  </label>
+                </div>
+              ))}
+            </div>
           )}
-          <div className="fields">
-            {names.map((k) => (
-              <div key={k} className={k === "description" ? "full" : ""}>
-                <label>
-                  {k === "isbn" ? "ISBN" : k} <small>{source(k)}</small>
-                  {React.createElement(
-                    k === "description" ? "textarea" : "input",
-                    {
-                      value: fields[k],
-                      disabled: selected.includes(k),
-                      onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
-                        set({ ...fields, [k]: e.target.value }),
-                    },
-                  )}
-                </label>
-                {candidate?.fields[k] && option(k, candidate.fields[k])}
-              </div>
-            ))}
-          </div>
           <details>
             <summary>
               <History /> Metadata history
@@ -268,7 +283,10 @@ function Editor({
           </details>
           <footer>
             <small>{b.path}</small>
-            <button disabled={!!busy} className="primary">
+            <button
+              disabled={!!busy || candidate?.selected.length === 0}
+              className="primary"
+            >
               <Check />
               Save changes
             </button>

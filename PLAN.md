@@ -23,7 +23,7 @@ Build an independent [CrossInk adapter](docs/crossink.md). Test discovery, manua
 - Generate one balanced X4 Pro copy in the background. Fit oversized images within 480 × 800, preserve aspect ratio and transparency, and convert photos to grayscale. Cache by library file hash and converter version.
 - Track library IDs, file hashes and device paths and sizes. Preview unchanged, missing, outdated, device-only and conflicting books. Label cached previews with scan time. Require a fresh complete inventory before sending.
 - **Sync missing books** queues all unambiguous additions. Persist progress between files, recheck interrupted transfers and verify uploaded sizes. Never silently overwrite or delete. Offer updates separately.
-- **Travel reconciliation** scans all visible folders on reconnect. Compare unknown files against both library and generated hashes. Offer import, match or ignore. Use ISBN and text similarity to suggest matches for review. Never merge by title alone.
+- **Travel reconciliation** scans all visible folders on reconnect. Use directory listings, known paths, filenames and available SHA-256 hashes for matching. Offer import, match or ignore. Download only on explicit import. Never merge by title alone.
 
 ## Acceptance checks
 

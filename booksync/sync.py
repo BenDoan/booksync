@@ -1,16 +1,54 @@
 """A complete scan precedes every send session. Interrupted sends are reconciled on rescan."""
 
 import json
+import re
 import threading
 import time
+import unicodedata
 from collections import defaultdict
+from pathlib import PurePosixPath
 
 from . import store as s
 from .crossink import CrossInk, discover
-from .epub import Book, digest, safe
+from .epub import digest, safe
 
 state = {"phase": "Offline", "error": "", "file": "", "progress": 0}
 mutex = threading.Lock()
+scan_gate = threading.Lock()
+cancelled = threading.Event()
+
+
+class ScanCancelled(Exception):
+    pass
+
+
+def cancel_scan():
+    with scan_gate:
+        if state["phase"] != "Scanning":
+            raise ValueError("No scan in progress")
+        cancelled.set()
+        state.update(phase="Cancelling")
+
+
+def check_scan():
+    if cancelled.is_set():
+        raise ScanCancelled()
+
+
+def scan_progress(unit, path, done, total, started, found=None):
+    check_scan()
+    elapsed = time.monotonic() - started
+    remaining = total - done
+    eta = round(elapsed * remaining / done) if done else None
+    state.update(
+        unit=unit,
+        found=found,
+        file=path,
+        done=done,
+        total=total,
+        progress=done / total if total else 0,
+        eta=eta,
+    )
 
 
 def client():
@@ -36,22 +74,25 @@ def records(key):
         }
 
 
-def inspect(data):
-    try:
-        book = Book(data)
-        return dict(
-            title=book.fields["title"],
-            author=book.fields["author"],
-            isbn=book.fields["isbn"],
-            sample=book.fingerprint(),
-        )
-    except Exception:
-        return {"invalid": True}
-
-
 def scan(dev, identity):
-    state.update(phase="Scanning", file="", progress=0)
-    paths = dev.inventory()
+    with scan_gate:
+        cancelled.clear()
+        state.update(
+            phase="Scanning",
+            file="",
+            progress=0,
+            unit="folders",
+            done=0,
+            total=1,
+            eta=None,
+        )
+    started = time.monotonic()
+    paths = dev.inventory(
+        lambda path, n, total, found: scan_progress(
+            "folders", path, n, total, started, found
+        )
+    )
+    check_scan()
     key = identity["key"]
     prev = records(key)
     # A crash after the SD write but before DONE must not create a second upload.
@@ -61,18 +102,30 @@ def scan(dev, identity):
             for r in c.execute("select * from outgoing where device=?", (key,))
         }
     current = {}
-    for path, size in paths.items():
-        if size is None or not path.lower().endswith(".epub"):
-            continue
+    epubs = [
+        (p, n)
+        for p, n in paths.items()
+        if n is not None and p.lower().endswith(".epub")
+    ]
+
+    started = time.monotonic()
+    for i, (path, size) in enumerate(epubs):
+        scan_progress("books", path, i, len(epubs), started)
+        sha = dev.hashes.get(path, "")
         old = prev.get(path)
-        if old and old["size"] == size and path not in intents:
+        if (
+            old
+            and old["size"] == size
+            and path not in intents
+            and (not sha or old["hash"] == sha)
+        ):
             current[path] = old
             continue
-        state.update(file=path)
-        data = dev.download(path, size)
-        sha = digest(data)
+        # Recover a completed write after a lost DONE without reading the SD file.
         attempt = intents.get(path)
-        managed = attempt and attempt["hash"] == sha
+        managed = attempt and (
+            attempt["hash"] == sha if sha else attempt["size"] == size
+        )
         current[path] = dict(
             device=key,
             path=path,
@@ -81,7 +134,18 @@ def scan(dev, identity):
             book=attempt["book"] if managed else "",
             revision=attempt["revision"] if managed else "",
             decision="sent" if managed else "",
-            info=json.dumps({} if managed else inspect(data)),
+            info="{}",
+        )
+    with scan_gate:
+        check_scan()
+        state.update(
+            phase="Finalizing",
+            done=len(epubs),
+            total=len(epubs),
+            unit="books",
+            file="",
+            progress=1,
+            eta=0,
         )
     with s.lock, s.db() as c:
         c.execute("delete from outgoing where device=?", (key,))
@@ -95,6 +159,7 @@ def scan(dev, identity):
             dict(
                 identity,
                 at=time.time(),
+                count=len(epubs),
                 folders=[p for p, n in paths.items() if n is None],
             ),
         )
@@ -102,10 +167,10 @@ def scan(dev, identity):
     return paths
 
 
-def signature(words):
-    import zlib
-
-    return sorted({zlib.crc32(w.encode()) for w in words})[:48]
+def filename_key(name):
+    return re.sub(
+        r"[\W_]+", " ", unicodedata.normalize("NFKC", name).casefold()
+    ).strip()
 
 
 def destination(book, update=False):
@@ -124,19 +189,32 @@ def preview():
         books = {
             r["id"]: dict(r)
             for r in c.execute(
-                "select id,title,author,hash,copy,version,isbn from books where invalid=''"
+                "select id,title,author,hash,copy,path from books where invalid=''"
             )
         }
         hashes = dict(
             c.execute("select v.copy,b.id from copies v join books b on b.hash=v.hash")
         )
-    by_isbn = defaultdict(list)
+    by_name = defaultdict(set)
+    by_author = defaultdict(set)
     for b in books.values():
         hashes[b["hash"]] = b["id"]
         if b["copy"]:
             hashes[b["copy"]] = b["id"]
-        if b["isbn"]:
-            by_isbn[b["isbn"]].append(b["id"])
+        title = safe(b["title"])
+        author = safe(b["author"])
+        by_author[filename_key(author)].add(b["id"])
+        for name in (
+            title,
+            b["title"],
+            PurePosixPath(b["path"] or "").stem,
+            PurePosixPath(destination(b)).stem,
+            PurePosixPath(destination(b, True)).stem if b["hash"] else "",
+            f"{author} - {title}",
+            f"{title} - {author}",
+        ):
+            if keyname := filename_key(name):
+                by_name[keyname].add(b["id"])
     result = {k: [] for k in ("missing", "unchanged", "outdated", "device", "conflict")}
     present = set()
     uncertain = set()
@@ -150,7 +228,9 @@ def preview():
         return bool(
             local
             and entry["revision"] != local["hash"]
-            and entry["hash"] not in (local["hash"], local["copy"])
+            and (
+                not entry["hash"] or entry["hash"] not in (local["hash"], local["copy"])
+            )
         )
 
     for r in sorted(remote.values(), key=stale):
@@ -164,7 +244,7 @@ def preview():
                 "unchanged"
                 if not r["revision"]
                 or r["revision"] == b["hash"]
-                or r["hash"] in (b["hash"], b["copy"])
+                or (r["hash"] and r["hash"] in (b["hash"], b["copy"]))
                 else "outdated"
             )
             if id in present:
@@ -175,40 +255,29 @@ def preview():
             present.add(id)
         else:
             unknown.append(r)
-    samples = None
     for r in unknown:
-        info = json.loads(r["info"])
-        choices = set(by_isbn.get(info.get("isbn"), []))
+        path = PurePosixPath(r["path"])
         exact = hashes.get(r["hash"])
         if exact:
             choices = {exact}
             exact_pending.add(exact)
-        words = set(info.get("sample", "").split()) if not exact else set()
-        if words:
-            if samples is None:
-                with s.db() as c:
-                    # Compact token signatures keep thousands of full text samples out of RAM.
-                    samples = defaultdict(set)
-                    for row in c.execute(
-                        "select id,sample from books where invalid=''"
-                    ):
-                        for token in signature(row[1].split()):
-                            samples[token].add(row[0])
-            sig = signature(words)
-            counts = defaultdict(int)
-            for token in sig:
-                for id in samples.get(token, ()):
-                    counts[id] += 1
-            choices.update(id for id, n in counts.items() if n >= 0.72 * len(sig))
+        else:
+            choices = by_name.get(filename_key(path.stem), set())
+            for folder in reversed(path.parts[1:-1]):
+                narrowed = choices & by_author.get(filename_key(folder), set())
+                if narrowed:
+                    choices = narrowed
+                    break
         uncertain.update(choices)
         result["device"].append(
             dict(
                 path=r["path"],
-                title=info.get("title") or r["path"].split("/")[-1],
-                author=info.get("author", ""),
+                title=path.name,
+                author="",
                 exact=bool(exact),
                 suggestions=[
-                    dict(id=i, title=books[i]["title"]) for i in sorted(choices)[:10]
+                    dict(id=i, title=books[i]["title"], author=books[i]["author"])
+                    for i in sorted(choices)[:10]
                 ],
             )
         )
@@ -236,8 +305,10 @@ def review(path, action, id=""):
         if dev.status()["key"] != key:
             raise ValueError("Reconnect the scanned device")
         data = dev.download(path, r["size"])
-        if digest(data) != r["hash"]:
+        sha = digest(data)
+        if r["hash"] and sha != r["hash"]:
             raise ValueError("File changed. Scan again.")
+        r["hash"] = sha
         id = s.ingest(data, path)
     elif action == "ignore":
         id = ""
@@ -253,7 +324,6 @@ def run_session(command, host="", update="", stop=None):
         host, port = (host, 81) if host else discover()
         dev = CrossInk(host, port)
         identity = dev.status()
-        s.put("reader", dict(host=host, port=port, key=identity["key"]))
     else:
         dev = client()
         identity = dev.status()
@@ -262,8 +332,15 @@ def run_session(command, host="", update="", stop=None):
         ] != s.setting("scan", {}).get("key"):
             raise ValueError("Reader changed. Scan again.")
     key = identity["key"]
-    paths = scan(dev, identity)
+    try:
+        paths = scan(dev, identity)
+    except Exception:
+        if not cancelled.is_set():
+            raise
+        state.update(phase="Cancelled", file="", progress=0, eta=None, error="")
+        return
     if command == "scan":
+        s.put("reader", dict(host=host, port=port, key=key))
         return
     groups = preview()["groups"]
     missing = {b["id"]: b["path"] for b in groups["missing"]}
@@ -287,7 +364,7 @@ def run_session(command, host="", update="", stop=None):
             )
         )
     version = s.copy_version(identity)
-    state.update(total=len(jobs))
+    state.update(total=len(jobs), done=0, progress=0, eta=None, unit="")
     for job, id in jobs:
         if stop and stop.is_set():
             return
@@ -314,8 +391,8 @@ def run_session(command, host="", update="", stop=None):
                 sha = digest(data)
                 with s.db() as c:
                     c.execute(
-                        "insert or replace into outgoing values(?,?,?,?,?)",
-                        (key, path, sha, id, book["hash"]),
+                        "insert or replace into outgoing values(?,?,?,?,?,?)",
+                        (key, path, sha, id, book["hash"], len(data)),
                     )
                 state.update(phase="Uploading")
                 dev.upload(
@@ -345,6 +422,7 @@ def session(*args, **kwargs):
     with mutex:
         try:
             run_session(*args, **kwargs)
-            state.update(phase="Ready", file="", progress=0, last=time.time())
+            if state["phase"] != "Cancelled":
+                state.update(phase="Ready", file="", progress=0, last=time.time())
         except Exception as exc:
             state.update(phase="Interrupted", error=str(exc) or type(exc).__name__)

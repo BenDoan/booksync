@@ -44,6 +44,7 @@ def discover(target="255.255.255.255", port=8134):
 
 class CrossInk:
     def __init__(self, host, port=81, http_port=80):
+        self.hashes = {}
         self.host = address(host)
         self.ws = f"ws://{self.host}:{port}/"
         self.base = f"http://{self.host}:{http_port}"
@@ -90,14 +91,22 @@ class CrossInk:
                 item.get("size", 0), int
             ):
                 raise ValueError("Invalid file listing")
+            sha = item.get("sha256") or item.get("hash")
+            if isinstance(sha, str) and re.fullmatch("[a-fA-F0-9]{64}", sha):
+                self.hashes[str(PurePosixPath(path) / name)] = sha.lower()
             result[name] = None if item["isDirectory"] else item["size"]
         return result
 
-    def inventory(self):
+    def inventory(self, report=None):
+        self.hashes.clear()
         stack = ["/"]
+        books = 0
         paths = {}
+        done = 0
         while stack:
             folder = stack.pop()
+            if report:
+                report(folder, done, done + 1 + len(stack), books)
             for name, size in self.files(folder).items():
                 path = str(PurePosixPath(folder) / name)
                 if len(path) > 1024 or len(paths) > 200000:
@@ -105,6 +114,9 @@ class CrossInk:
                 paths[path] = size
                 if size is None:
                     stack.append(path)
+                elif name.lower().endswith(".epub"):
+                    books += 1
+            done += 1
         return paths
 
     def download(self, path, size):
