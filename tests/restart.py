@@ -36,7 +36,12 @@ def main():
             nonlocal process
             process = subprocess.Popen(
                 ["./run"],
-                env={**os.environ, "BOOKSYNC_DATA": root, "BOOKSYNC_PORT": "18119"},
+                env={
+                    **os.environ,
+                    "BOOKSYNC_DATA": root,
+                    "BOOKSYNC_HOST": "127.0.0.1",
+                    "BOOKSYNC_PORT": "18119",
+                },
             )
             until(lambda: c.get("health").is_success)
 

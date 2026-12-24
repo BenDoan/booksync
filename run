@@ -20,4 +20,4 @@ if [[ ! -f dist/index.html || $(cat .build-ui 2>/dev/null || true) != "$ui" ]]; 
   npm run build
   echo "$ui" > .build-ui
 fi
-exec .venv/bin/python -m uvicorn booksync.app:app --host "${BOOKSYNC_HOST:-127.0.0.1}" --port "${BOOKSYNC_PORT:-8090}" --no-proxy-headers
+exec .venv/bin/python -m uvicorn booksync.app:app --host "${BOOKSYNC_HOST:-0.0.0.0}" --port "${BOOKSYNC_PORT:-8090}" --no-proxy-headers

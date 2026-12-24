@@ -10,7 +10,7 @@ Use Python 3.11+ with venv and SQLite FTS5, Bash, and Node.js 22.12+ with npm. O
 ./run
 ```
 
-The script creates a virtual environment, installs locked dependencies, builds the frontend and starts the app on 127.0.0.1 port 8090. The first build requires internet access. Subsequent launches check input hashes. Run one instance per data directory so there is a single owner of device and lookup queues.
+The script creates a virtual environment, installs locked dependencies, builds the frontend and starts the app on all IPv4 interfaces (`0.0.0.0:8090`). The first build requires internet access. Subsequent launches check input hashes. Run one instance per data directory so there is a single owner of device and lookup queues.
 
 Use **Add books** or drop one or more EPUBs onto the page. Open a cover to read chapters, download the managed EPUB or edit its metadata. The browser reader displays text and local raster images with simplified formatting. Scripts, external content and publisher styles are excluded. Reading state is outside this version's scope.
 
@@ -28,7 +28,9 @@ sudo systemctl enable --now booksync
 sudo journalctl -u booksync -f
 ```
 
-The service defaults to loopback. To reach it over your tailnet, use Tailscale Serve on the Debian host with `sudo tailscale serve --bg http://127.0.0.1:8090`. For direct LAN access, set `BOOKSYNC_HOST` to the server's private LAN IP in `/etc/default/booksync` and restrict access with the host firewall. Restart the unit after changes. The app has **no login**. Anyone who can reach it can read and edit the library and initiate transfers. Limit access to trusted clients. Keep the reader's own server private.
+Open `http://<server-ip>:8090` using the server's LAN or Tailscale IP. BookSync has **no login**. Anyone who can reach it can read and edit the library and initiate transfers. Restrict port 8090 to trusted clients with the host firewall. Keep the reader's own server private.
+
+For access through Tailscale Serve only, set `BOOKSYNC_HOST=127.0.0.1` in `/etc/default/booksync`, restart the service, then run `sudo tailscale serve --bg http://127.0.0.1:8090` on the Debian host.
 
 | Variable | Purpose |
 | --- | --- |
