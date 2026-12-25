@@ -208,6 +208,7 @@ footer,
   color: var(--muted);
 }
 .search input {
+  border-radius: 0;
   border: 0;
   outline: none;
   padding: 0;
@@ -1067,4 +1068,49 @@ button:active:not(:disabled),
 .duplicate-group .grid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
   align-items: start;
+}
+
+.storage .row {
+  justify-content: space-between;
+}
+.storage .row b {
+  font-size: 22px;
+}
+.storage-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--line);
+  margin: 16px 0;
+}
+.storage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 26px;
+  font-size: 14px;
+}
+.storage-legend div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.storage-legend b {
+  color: var(--dark);
+  white-space: nowrap;
+}
+.storage-legend span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+@media (max-width: 650px) {
+  .storage-legend {
+    display: grid;
+  }
+  .storage-legend b {
+    margin-left: auto;
+  }
 }

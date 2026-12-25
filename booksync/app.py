@@ -273,6 +273,11 @@ def health():
     return s.health()
 
 
+@app.get("/api/health/storage")
+def storage():
+    return s.disk_usage()
+
+
 @app.get("/api/device")
 def device():
     snapshot = s.setting("scan", {})

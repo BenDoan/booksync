@@ -66,6 +66,9 @@ def exercise(url, reader):
         page.get_by_text("Library health", exact=True).click()
         expect(page).to_have_url(url + "/?tab=health")
         page.reload()
+        storage = page.get_by_role("region", name="Size on disk")
+        expect(storage.get_by_text("Library EPUBs", exact=False)).to_be_visible()
+        expect(storage).to_contain_text("Reader copies")
         page.get_by_text("Missing or invalid ISBNs").click()
         expect(page).to_have_url(url + "/?tab=library&scope=isbn")
         page.reload()
@@ -139,6 +142,7 @@ def exercise(url, reader):
         assert store.listing()["total"] == 4
         search = page.get_by_label("Search title, author, or ISBN")
         search.click()
+        expect(search).to_have_css("border-radius", "0px")
         assert (
             search.evaluate("el=>getComputedStyle(el,'::placeholder').opacity") == "0"
         )
