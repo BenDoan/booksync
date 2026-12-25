@@ -44,6 +44,70 @@ type Health = {
   total: number;
   ready: number;
 } & Record<string, number>;
+const storageCategories = [
+  ["library", "Library EPUBs", "#18614f"],
+  ["copies", "Reader copies", "#db9a3f"],
+  ["covers", "Covers", "#778fb3"],
+  ["other", "Database and other files", "#ad7461"],
+] as const;
+
+function diskSize(bytes: number) {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let unit = 0;
+  while (bytes >= 1024 && unit < units.length - 1) {
+    bytes /= 1024;
+    unit++;
+  }
+  return (
+    bytes.toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+    " " +
+    units[unit]
+  );
+}
+
+function DiskUsage({ version }: { version: number }) {
+  const usage = useData<Record<string, number>>(
+    "health/storage",
+    version,
+    60000,
+  );
+  return (
+    <section className="panel storage" aria-label="Size on disk">
+      <div className="row">
+        <strong>Size on disk</strong>
+        {usage ? (
+          <b>{diskSize(usage.total)}</b>
+        ) : usage === null ? (
+          "Unavailable"
+        ) : (
+          "Calculating…"
+        )}
+      </div>
+      {usage && (
+        <>
+          <div className="storage-bar" aria-hidden="true">
+            {storageCategories.map(([key, , color]) => (
+              <span
+                key={key}
+                style={{ flexGrow: usage[key], background: color }}
+              />
+            ))}
+          </div>
+          <div className="storage-legend">
+            {storageCategories.map(([key, label, color]) => (
+              <div key={key}>
+                <span style={{ background: color }} />
+                {label}
+                <b>{diskSize(usage[key])}</b>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 function Illustration() {
   return (
     <svg viewBox="0 0 330 185" width="295" aria-hidden="true">
@@ -531,6 +595,7 @@ function App() {
                   </button>
                 ))}
               </div>
+              <DiskUsage version={version} />
               {!!health.jobs.length && (
                 <>
                   <div className="between">

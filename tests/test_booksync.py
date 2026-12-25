@@ -446,6 +446,21 @@ class Storage(unittest.TestCase):
             Book(saved.rewrite({"language": "eng"})).fields["language"], "en"
         )
 
+    def test_disk_usage(self):
+        folder = s.ROOT / "library"
+        book = folder / "book.epub"
+        book.write_bytes(b"x" * 12345)
+        (folder / "same.epub").hardlink_to(book)
+        (folder / "outside").symlink_to(s.ROOT.parent, target_is_directory=True)
+        with TestClient(app) as client:
+            usage = client.get("/api/health/storage").raise_for_status().json()
+        expected = sum(
+            p.lstat().st_blocks * 512 for p in [folder, book, folder / "outside"]
+        )
+        self.assertEqual(usage["library"], expected)
+        self.assertEqual(usage.pop("total"), sum(usage.values()))
+        self.assertGreater(usage["other"], 0)
+
     def test_pages_with_chapter_comments(self):
         markup = "<!-- pagebreak --><?editor note?>"
         markers = (

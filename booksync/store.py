@@ -475,6 +475,34 @@ def listing(query="", scope="", page=0, sort="recent", grouped=False):
         return {"total": total, "books": [dict(r) for r in rows]}
 
 
+def disk_usage():
+    """Measure allocated space under BOOKSYNC_DATA, like du on Debian."""
+    sizes = dict(library=0, copies=0, covers=0, other=0)
+    seen = set()
+
+    def count(info, category):
+        identity = (info.st_dev, info.st_ino)
+        if identity not in seen:
+            seen.add(identity)
+            sizes[category] += info.st_blocks * 512
+
+    def on_error(exc):
+        if not isinstance(exc, FileNotFoundError):
+            raise exc
+
+    for folder, dirs, files, fd in os.fwalk(ROOT, onerror=on_error):
+        parts = Path(folder).relative_to(ROOT).parts
+        category = parts[0] if parts and parts[0] in sizes else "other"
+        count(os.fstat(fd), category)
+        for name in files + dirs:
+            try:
+                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue  # SQLite sidecars and temporary files can disappear.
+            count(info, name if not parts and name in sizes else category)
+    return dict(total=sum(sizes.values()), **sizes)
+
+
 def health():
     with db() as c:
         counts = {
