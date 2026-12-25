@@ -278,6 +278,21 @@ function Editor({
               show(editionProposal(b, id, match, edits));
             }}
           />
+          {!candidate && b.suggested_title && fields.title === b.title && (
+            <div className="title-suggestion">
+              <div>
+                <small>Suggested title</small>
+                <br />
+                <b>{b.suggested_title}</b>
+              </div>
+              <button
+                disabled={!!busy}
+                onClick={() => set({ ...fields, title: b.suggested_title! })}
+              >
+                Use title case
+              </button>
+            </div>
+          )}
           <form onSubmit={save}>
             {candidate ? (
               <>

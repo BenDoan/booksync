@@ -211,6 +211,31 @@ def exercise(url, reader):
         ).to_be_checked()
         page.get_by_label("Close", exact=True).click()
         search.fill("")
+        lower = store.ingest(fixture("A walk in the park"), "walk.epub")
+        page.get_by_text("Library health", exact=True).click()
+        page.get_by_text("Title capitalization", exact=True).click()
+        expect(page).to_have_url(url + "/?tab=library&scope=capitalization")
+        page.locator(".volume").filter(has_text="A walk in the park").click()
+        page.get_by_text("Use title case", exact=True).click()
+        expect(page.get_by_label("title EPUB", exact=True)).to_have_value(
+            "A Walk in the Park"
+        )
+        page.get_by_label("Close", exact=True).click()
+        assert store.get(lower)["title"] == "A walk in the park"
+        page.get_by_role("button", name="Bulk update", exact=True).click()
+        page.get_by_text("Select all", exact=True).click()
+        page.get_by_text("Review title case", exact=True).click()
+        expect(
+            page.get_by_label("Title for A walk in the park", exact=True)
+        ).to_have_value("A Walk in the Park")
+        page.get_by_text("Update 1 book", exact=True).click()
+        expect(page.get_by_role("dialog").get_by_role("status")).to_contain_text(
+            "1 saved"
+        )
+        page.get_by_label("Close", exact=True).click()
+        expect(page.locator(".volume")).to_have_count(0)
+        assert store.get(lower)["title"] == "A Walk in the Park"
+        store.delete_book(lower, store.get(lower)["hash"])
         extra = store.ingest(fixture("First", body="Alternate text"), "alternate")
         page.get_by_text("Library health", exact=True).click()
         page.get_by_text("Possible duplicates", exact=True).click()
@@ -351,7 +376,7 @@ def exercise(url, reader):
             expect(page.get_by_text("Device only · 0")).to_be_visible()
             assert reader.downloads == ["/Inbox/Example.epub"]
         page.get_by_text("Library health", exact=True).click()
-        page.get_by_text("Bulk update").click()
+        page.get_by_role("button", name="Bulk update", exact=True).click()
         page.get_by_text("Select ISBNs on page").click()
         page.get_by_label("ISBN for Third").fill("9780141321004")
         page.get_by_label("ISBN for Fourth").fill("1234")
@@ -383,7 +408,7 @@ def exercise(url, reader):
             db.execute(
                 "insert into search select id,title,author,isbn,publisher from books where added=0"
             )
-        page.get_by_text("Bulk update").click()
+        page.get_by_role("button", name="Bulk update", exact=True).click()
         page.get_by_label("ISBN for Fourth").fill("9780141439471")
         page.get_by_label("Find books").fill("Extra")
         expect(page.locator(".batch-book")).to_have_count(48)
@@ -400,7 +425,7 @@ def exercise(url, reader):
         page.get_by_text("Clear", exact=True).click()
         page.get_by_label("Close", exact=True).click()
         fifth = store.ingest(Book(fixture("Fifth")).rewrite({"isbn": ""}), "Fifth")
-        page.get_by_text("Bulk update").click()
+        page.get_by_role("button", name="Bulk update", exact=True).click()
         page.get_by_label("Find books").fill("Fifth")
         page.get_by_text("Fifth", exact=True).click()
         with (
@@ -449,7 +474,7 @@ def exercise(url, reader):
             h["field"] == "title" and h["source"] == "Manual" for h in detail["history"]
         )
         page.get_by_label("Close", exact=True).click()
-        page.get_by_text("Bulk update").click()
+        page.get_by_role("button", name="Bulk update", exact=True).click()
         page.get_by_label("Find books").fill("My title")
         page.get_by_role("dialog").get_by_text("My title", exact=True).click()
         page.get_by_text("Edit selected").click()

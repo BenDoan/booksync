@@ -22,7 +22,7 @@ from .epub import (
     safe,
 )
 
-from .normalize import NORMALIZERS
+from .normalize import NORMALIZERS, suggested_title
 
 ROOT = Path(os.getenv("BOOKSYNC_DATA", "data")).resolve()
 lock = threading.RLock()
@@ -32,6 +32,7 @@ lock = threading.RLock()
 def db():
     conn = sqlite3.connect(ROOT / "index.sqlite", timeout=20)
     conn.row_factory = sqlite3.Row
+    conn.create_function("suggested_title", 2, suggested_title, deterministic=True)
     try:
         with conn:
             yield conn
@@ -166,6 +167,7 @@ def get(id):
 def detail(id):
     book = get(id)
     del book["sample"]
+    book["suggested_title"] = suggested_title(book["title"], book["language"])
     try:
         book["file_size"] = (ROOT / book["path"]).stat().st_size
     except OSError:
@@ -397,6 +399,7 @@ def convert(id):
 
 
 FILTERS = {
+    "capitalization": "invalid='' and suggested_title(title,language) is not null",
     "invalid": "invalid<>''",
     "covers": "invalid='' and cover=''",
     "isbn": "invalid='' and isbn_ok=0",

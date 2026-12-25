@@ -147,18 +147,16 @@ export function BulkUpdate({
         try {
           if (mode !== "save") {
             const current = await api<Detail>("books/" + item.book.id);
-            update(item.book.id, { proposal: proposal(current) });
+            let draft = proposal(current);
             if (mode === "edit") {
+              if (scope === "capitalization" && current.suggested_title)
+                draft = editField(draft, "title", current.suggested_title);
               if (item.code.trim() && item.code.trim() !== current.isbn)
-                update(current.id, {
-                  proposal: editField(
-                    proposal(current),
-                    "isbn",
-                    item.code.trim(),
-                  ),
-                });
+                draft = editField(draft, "isbn", item.code.trim());
+              update(current.id, { proposal: draft });
               continue;
             }
+            update(current.id, { proposal: draft });
             const code = item.code.trim();
             if (!code || (!current.isbn_ok && code === current.isbn)) {
               const works = await searchWorks(
@@ -344,7 +342,9 @@ export function BulkUpdate({
                   disabled={!choices.size}
                   onClick={() => run("edit", [...choices.values()])}
                 >
-                  Edit selected
+                  {scope === "capitalization"
+                    ? "Review title case"
+                    : "Edit selected"}
                 </button>
                 <button
                   disabled={!choices.size}
