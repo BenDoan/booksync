@@ -1,6 +1,8 @@
+import heapq
 import json
 import os
 import sqlite3
+import stat
 import tempfile
 import threading
 import time
@@ -164,6 +166,10 @@ def get(id):
 def detail(id):
     book = get(id)
     del book["sample"]
+    try:
+        book["file_size"] = (ROOT / book["path"]).stat().st_size
+    except OSError:
+        book["file_size"] = None
     with db() as c:
         book["history"] = [
             dict(r)
@@ -478,6 +484,7 @@ def listing(query="", scope="", page=0, sort="recent", grouped=False):
 def disk_usage():
     """Measure allocated space under BOOKSYNC_DATA, like du on Debian."""
     sizes = dict(library=0, copies=0, covers=0, other=0)
+    file_sizes = {}
     seen = set()
 
     def count(info, category):
@@ -500,7 +507,33 @@ def disk_usage():
             except FileNotFoundError:
                 continue  # SQLite sidecars and temporary files can disappear.
             count(info, name if not parts and name in sizes else category)
-    return dict(total=sum(sizes.values()), **sizes)
+            if category == "library" and stat.S_ISREG(info.st_mode):
+                file_sizes[str(Path(*parts, name))] = info.st_size
+
+    # Reuse the storage scan, ranking only catalogued EPUBs by file length.
+    with db() as c:
+        rows = c.execute(
+            "select id,title,author,cover,path from books where invalid='' order by id"
+        )
+        largest = heapq.nlargest(
+            10,
+            (row for row in rows if row["path"] in file_sizes),
+            key=lambda row: file_sizes[row["path"]],
+        )
+    return dict(
+        total=sum(sizes.values()),
+        **sizes,
+        largest=[
+            dict(
+                id=row["id"],
+                title=row["title"],
+                author=row["author"],
+                cover=row["cover"],
+                file_size=file_sizes[row["path"]],
+            )
+            for row in largest
+        ],
+    )
 
 
 def health():

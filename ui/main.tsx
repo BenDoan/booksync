@@ -26,6 +26,8 @@ import "@fontsource/newsreader/500.css";
 import "./style.css";
 import {
   readerName,
+  diskSize,
+  type Volume,
   Loading,
   Cover,
   Device,
@@ -51,60 +53,83 @@ const storageCategories = [
   ["other", "Database and other files", "#ad7461"],
 ] as const;
 
-function diskSize(bytes: number) {
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
-  let unit = 0;
-  while (bytes >= 1024 && unit < units.length - 1) {
-    bytes /= 1024;
-    unit++;
-  }
-  return (
-    bytes.toLocaleString(undefined, { maximumFractionDigits: 2 }) +
-    " " +
-    units[unit]
-  );
-}
+type StorageUsage = Record<
+  (typeof storageCategories)[number][0] | "total",
+  number
+> & {
+  largest: (Pick<Volume, "id" | "cover" | "title" | "author"> & {
+    file_size: number;
+  })[];
+};
 
-function DiskUsage({ version }: { version: number }) {
-  const usage = useData<Record<string, number>>(
-    "health/storage",
-    version,
-    60000,
-  );
+function DiskUsage({
+  version,
+  open,
+}: {
+  version: number;
+  open: (id: string) => void;
+}) {
+  const usage = useData<StorageUsage>("health/storage", version, 60000);
   return (
-    <section className="panel storage" aria-label="Size on disk">
-      <div className="row">
-        <strong>Size on disk</strong>
-        {usage ? (
-          <b>{diskSize(usage.total)}</b>
-        ) : usage === null ? (
-          "Unavailable"
-        ) : (
-          "Calculating…"
+    <>
+      <section className="panel storage" aria-label="Size on disk">
+        <div className="row">
+          <strong>Size on disk</strong>
+          {usage ? (
+            <b>{diskSize(usage.total)}</b>
+          ) : usage === null ? (
+            "Unavailable"
+          ) : (
+            "Calculating…"
+          )}
+        </div>
+        {usage && (
+          <>
+            <div className="storage-bar" aria-hidden="true">
+              {storageCategories.map(([key, , color]) => (
+                <span
+                  key={key}
+                  style={{ flexGrow: usage[key], background: color }}
+                />
+              ))}
+            </div>
+            <div className="storage-legend">
+              {storageCategories.map(([key, label, color]) => (
+                <div key={key}>
+                  <span style={{ background: color }} />
+                  {label}
+                  <b>{diskSize(usage[key])}</b>
+                </div>
+              ))}
+            </div>
+          </>
         )}
-      </div>
+      </section>
       {usage && (
-        <>
-          <div className="storage-bar" aria-hidden="true">
-            {storageCategories.map(([key, , color]) => (
-              <span
-                key={key}
-                style={{ flexGrow: usage[key], background: color }}
-              />
-            ))}
-          </div>
-          <div className="storage-legend">
-            {storageCategories.map(([key, label, color]) => (
-              <div key={key}>
-                <span style={{ background: color }} />
-                {label}
-                <b>{diskSize(usage[key])}</b>
-              </div>
-            ))}
-          </div>
-        </>
+        <section className="panel largest" aria-label="Largest books">
+          <h2>Largest books</h2>
+          {usage.largest.length ? (
+            <ol className="list">
+              {usage.largest.map((book, index) => (
+                <li key={book.id}>
+                  <button className="volume" onClick={() => open(book.id)}>
+                    <small>{index + 1}</small>
+                    <Cover b={book} />
+                    <div className="largest-title">
+                      <b>{book.title}</b>
+                      <small>{book.author}</small>
+                    </div>
+                    <strong>{diskSize(book.file_size)}</strong>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p>No library EPUBs yet.</p>
+          )}
+        </section>
       )}
-    </section>
+    </>
   );
 }
 
@@ -595,7 +620,7 @@ function App() {
                   </button>
                 ))}
               </div>
-              <DiskUsage version={version} />
+              <DiskUsage version={version} open={open} />
               {!!health.jobs.length && (
                 <>
                   <div className="between">

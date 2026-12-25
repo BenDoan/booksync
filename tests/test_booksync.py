@@ -446,6 +446,22 @@ class Storage(unittest.TestCase):
             Book(saved.rewrite({"language": "eng"})).fields["language"], "en"
         )
 
+    def test_largest_books(self):
+        records = []
+        for i in range(11):
+            data = fixture(str(i), body="word " * (100 * i))
+            records.append((s.ingest(data, "sample.epub"), len(data)))
+        (s.ROOT / "copies" / "large.epub").write_bytes(b"x" * 100000)
+        with TestClient(app) as api:
+            largest = (
+                api.get("/api/health/storage").raise_for_status().json()["largest"]
+            )
+            self.assertEqual(
+                [(b["id"], b["file_size"]) for b in largest], records[::-1][:10]
+            )
+            book = api.get("/api/books/" + records[-1][0]).raise_for_status().json()
+            self.assertEqual(book["file_size"], largest[0]["file_size"])
+
     def test_disk_usage(self):
         folder = s.ROOT / "library"
         book = folder / "book.epub"
@@ -458,6 +474,7 @@ class Storage(unittest.TestCase):
             p.lstat().st_blocks * 512 for p in [folder, book, folder / "outside"]
         )
         self.assertEqual(usage["library"], expected)
+        self.assertEqual(usage.pop("largest"), [])
         self.assertEqual(usage.pop("total"), sum(usage.values()))
         self.assertGreater(usage["other"], 0)
 

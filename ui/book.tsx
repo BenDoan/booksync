@@ -10,7 +10,16 @@ import {
   Check,
   Trash2,
 } from "lucide-react";
-import { api, Cover, Loading, Modal, notify, useData, when } from "./common";
+import {
+  api,
+  Cover,
+  diskSize,
+  Loading,
+  Modal,
+  notify,
+  useData,
+  when,
+} from "./common";
 
 import { names, lookupMetadata, type Detail, type Fields } from "./metadata";
 import {
@@ -204,6 +213,9 @@ function Editor({
           <small>
             EPUB · {b.chapters} {b.chapters === 1 ? "chapter" : "chapters"}
             {!b.invalid && <PageCount id={b.id} />}
+            {b.file_size != null && (
+              <span title="EPUB file size"> · {diskSize(b.file_size)}</span>
+            )}
           </small>
           <h2>{b.title}</h2>
           <p>{b.author}</p>

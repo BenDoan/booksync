@@ -1,6 +1,20 @@
 import React, { useEffect, useState } from "react";
 import { X, BookOpen, LoaderCircle } from "lucide-react";
 
+export function diskSize(bytes: number) {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let unit = 0;
+  while (bytes >= 1024 && unit < units.length - 1) {
+    bytes /= 1024;
+    unit++;
+  }
+  return (
+    bytes.toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+    " " +
+    units[unit]
+  );
+}
+
 export type Volume = {
   id: string;
   title: string;
@@ -178,7 +192,11 @@ export function Modal({
     </div>
   );
 }
-export function Cover({ b }: { b: Volume }) {
+export function Cover({
+  b,
+}: {
+  b: Pick<Volume, "id" | "cover" | "title" | "author">;
+}) {
   return (
     <div className="cover">
       {b.cover ? (
