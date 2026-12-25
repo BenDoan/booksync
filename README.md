@@ -38,6 +38,9 @@ For access through Tailscale Serve only, set `BOOKSYNC_HOST=127.0.0.1` in `/etc/
 | `BOOKSYNC_HOST`, `BOOKSYNC_PORT` | Listen address and port |
 | `BOOKSYNC_PUBLIC_ORIGIN` | Optional exact browser origin (e.g. `https://books.example.org`) when a reverse proxy rewrites Host |
 | `BOOKSYNC_CONTACT` | Optional contact email included in Open Library's User-Agent |
+| `BOOKSYNC_METADATA_DEBUG` | Set to `1` to log successful Open Library requests and allowed redirects as well as failures |
+
+BookSync follows HTTPS redirects to Open Library, its cover service, and Internet Archive (including subdomains of `archive.org`). Failed requests log the hostname, HTTP status if available, attempt, reason and retry delay. After four attempts the failure is cached for at least a minute. Run **Look up** again after the displayed wait. To trace successful redirects too, enable metadata debugging in `/etc/default/booksync`, restart BookSync and run `sudo journalctl -u booksync -f`.
 
 The URL tracks the active tab, library health filter and sync preview group. Bookmark `/?tab=health` for Library health or `/?tab=sync&group=device` for Device only. Back and Forward restore the selection.
 

@@ -17,6 +17,9 @@ from .epub import FIELDS, LIMIT, Book, isbn, mime
 from .normalize import NORMALIZERS
 
 log = logging.getLogger("booksync")
+if os.getenv("BOOKSYNC_METADATA_DEBUG") == "1":
+    logging.basicConfig()
+    metadata.log.setLevel(logging.DEBUG)
 
 
 def conversions(stop):
