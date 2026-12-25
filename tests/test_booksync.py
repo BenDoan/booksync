@@ -518,6 +518,64 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(len(r.uploads), 1)
         self.assertEqual(len(sync.preview()["groups"]["unchanged"]), 1)
 
+    def test_cancel_staged_upload(self):
+        self.reader.model = "X3"
+        self.check_upload_stop(0)
+
+    def test_stop_after_verified_file(self):
+        self.check_upload_stop(1)
+
+    def check_upload_stop(self, completed):
+        reader = self.reader
+        for title in ("First", "Second"):
+            s.ingest(fixture(title, large=True), title)
+        sync.run_session("scan", HOST)
+        reached = threading.Event()
+        resume = threading.Event()
+        original = sync.upload_progress
+
+        def pause(started, n, total):
+            original(started, n, total)
+            if not reached.is_set():
+                reached.set()
+                resume.wait(5)
+
+        with TestClient(app) as api, patch.object(sync, "upload_progress", pause):
+            api.post("/api/device/send", json={}).raise_for_status()
+            try:
+                self.assertTrue(reached.wait(4))
+                d = api.get("/api/device").json()
+                self.assertEqual(d["phase"], "Uploading")
+                self.assertEqual(d["sent"], 65536)
+                self.assertGreater(d["size"], d["sent"])
+                self.assertGreater(d["eta"], 0)
+                api.post("/api/device/cancel-upload", json={}).raise_for_status()
+                self.assertEqual(api.get("/api/device").json()["phase"], "Stopping")
+            finally:
+                resume.set()
+            app.state.transfer.join(4)
+            d = api.get("/api/device").json()
+            self.assertEqual((d["phase"], d["done"]), ("Cancelled", completed))
+            self.assertEqual(
+                api.post("/api/device/cancel-upload", json={}).status_code, 400
+            )
+        self.assertEqual(len(reader.uploads), completed)
+        self.assertEqual(
+            len([p for p in reader.files if p.endswith(".epub")]), completed
+        )
+        with s.db() as db:
+            self.assertFalse(
+                db.execute("select * from jobs where kind!='convert'").fetchall()
+            )
+            self.assertFalse(db.execute("select * from outgoing").fetchall())
+        sync.run_session("resume")
+        self.assertEqual(len(reader.uploads), completed)
+        sync.run_session("send")
+        self.assertEqual(len(set(reader.uploads)), 2)
+        self.assertEqual(len(reader.uploads), 2)
+        for path in reader.uploads:
+            self.assertIsNone(Book(reader.files[path]).zip.testzip())
+
     def test_resume(self):
         for name in ["first", "second"]:
             s.ingest(fixture(name), "a")

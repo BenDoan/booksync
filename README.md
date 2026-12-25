@@ -39,18 +39,22 @@ For access through Tailscale Serve only, set `BOOKSYNC_HOST=127.0.0.1` in `/etc/
 | `BOOKSYNC_PUBLIC_ORIGIN` | Optional exact browser origin (e.g. `https://books.example.org`) when a reverse proxy rewrites Host |
 | `BOOKSYNC_CONTACT` | Optional contact email included in Open Library's User-Agent |
 
+The URL tracks the active tab, library health filter and sync preview group. Bookmark `/?tab=health` for Library health or `/?tab=sync&group=device` for Device only. Back and Forward restore the selection.
+
 ## Storage and metadata
 
 - Back up the data directory while the service is stopped. The `library/Author/Title/Title.epub` files are portable. A short ID resolves name collisions. Metadata edits replace the file after validation. There is no archive of originals.
 - Keep `index.sqlite` for identity, provenance, jobs and sync decisions. Keep `covers/` for thumbnails. The `copies/` cache can be regenerated. Manage files through BookSync. External filesystem changes are not watched.
-- Each upload is limited to 256 MiB and 512 MiB expanded. Unreadable imports appear in **Library health** and are stored in `invalid/`. Validation checks ZIP integrity, package structure and reading order. It is not a full EPUB specification check.
+- Browser uploads show transferred bytes, file size and estimated time remaining for each file. **Cancel upload** stops the active transfer and skips queued files. Once the server has received a complete file, BookSync lets it finish processing. Each upload is limited to 256 MiB and 512 MiB expanded. Unreadable imports appear in **Library health** and are stored in `invalid/`. Validation checks ZIP integrity, package structure and reading order. It is not a full EPUB specification check.
 - **Look up** uses the [Open Library API](https://openlibrary.org/developers/api) and [Covers API](https://openlibrary.org/dev/docs/api/covers) on demand. Single and bulk lookups show the same editable comparison. All suggested changes start selected. Uncheck any fields or cover you want to keep unchanged, then save. The persistent queue shares a request budget across all users, spaces starts by at least 1.1 seconds, waits at least 3.1 seconds after ISBN cover requests, honors Retry-After and caches successful lookups for seven days.
+
+**Find ISBN** searches by title and author even when an ISBN is already present. Open a book or use the bulk review to compare editions. **Use ISBN only** proposes just the identifier. **Use all metadata** includes the other metadata and cover when available. Review the changes before saving.
 
 ### Bulk metadata updates
 
 In **Library health → Bulk update**, filter or search, then select individual books. **Select all** includes every readable match across all pages, including books without ISBNs. **Select ISBNs on page** includes only books with valid ISBNs on the current page. Selections carry across pages. Enter missing ISBNs directly in the list. Invalid EPUBs cannot be edited.
 
-Choose **Look up selected** for rate-limited Open Library suggestions. Leave the ISBN blank to search by title and author. Use **Choose edition** to refine the search, select a work, and compare its editions by publisher, date, language, format, and ISBN. Only **Use edition** loads suggestions for that edition. Editions without an ISBN can still supply other metadata.
+Choose **Look up selected** for rate-limited Open Library suggestions. Leave the ISBN blank to search by title and author. Use **Choose edition** to refine the search, select a work, and compare its editions by publisher, date, language, format, and ISBN. Editions without an ISBN can still supply other metadata.
 
 Choose **Edit selected** to skip lookup. In either workflow, open **Compare & edit fields** to type corrections. All proposed changes start checked, including replacements for manual edits. Uncheck a field across the batch or skip entire books before choosing **Update**. Typed changes are recorded as manual. Accepted suggestions retain their Open Library source.
 
@@ -63,6 +67,8 @@ Keep the tab open. BookSync saves one EPUB at a time and checks for edits made s
 3. **Sync missing books** scans again and sends unambiguous additions under `/Books/<initial>/`. Conversions fit JPEG and PNG images within 528 × 792 for X3 or 480 × 800 for X4 Pro, preserving aspect ratio and transparency. Updates are optional and leave the prior copy on the reader. Resolve remaining duplicate files manually. No reader files are automatically deleted.
 4. After a disconnect, reconnect and scan. Use **Library health → Retry failed jobs** for failed transfers. Interrupted writes are checked before resending. The service resumes queued files after restart.
 5. While travelling, use the reader's hotspot and upload page from your phone. Exit the open hotspot immediately afterward. Once home, scan and review **Device only**. Import, match or ignore each file. Exact copies are held for confirmation without another upload. BookSync uses SHA-256 when supplied, remembers known paths and sizes, and holds filename and folder matches for review. CrossInk normally omits hashes, so a renamed file can go undetected. Only **Import to library** downloads a reader EPUB.
+
+Reader uploads show the prepared file size and an estimate based on bytes acknowledged by the device. On supported CrossInk 2.1.0 builds, **Cancel upload** disconnects at the next acknowledgement while the file is still incomplete. For other firmware, including 1.5.1-x4-pro, **Stop after this file** lets the current EPUB finish and verifies its size. Once a file is fully sent it will finish verification. Both controls clear this reader’s remaining upload queue. Completed files are kept. Choose **Sync missing books** to continue later.
 
 BookSync prepares copies for the last successfully scanned reader. Scan again when switching readers. Each model has its own cache, so switching back reuses prepared copies. With no previous scan, BookSync prepares X4 Pro copies.
 

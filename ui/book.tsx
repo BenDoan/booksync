@@ -1,3 +1,4 @@
+import { EditionPicker } from "./editions";
 import React, { useState } from "react";
 import {
   BookOpen,
@@ -9,10 +10,16 @@ import {
   Check,
   Trash2,
 } from "lucide-react";
-import { api, Cover, Modal, notify, useData, when } from "./common";
+import { api, Cover, Loading, Modal, notify, useData, when } from "./common";
 
 import { names, lookupMetadata, type Detail, type Fields } from "./metadata";
-import { apply, EditFields, proposal, type Proposal } from "./comparison";
+import {
+  apply,
+  EditFields,
+  proposal,
+  editionProposal,
+  type Proposal,
+} from "./comparison";
 
 function PageCount({ id }: { id: string }) {
   const count = useData<{ pages: number; estimated: boolean }>(
@@ -41,6 +48,7 @@ function Reader({ b, close }: { b: Detail; close: () => void }) {
         <BookOpen />
         {b.title}
       </header>
+      {!data && <Loading failed={data === null}>Loading chapter…</Loading>}
       <iframe
         title="Book chapter"
         sandbox=""
@@ -95,7 +103,13 @@ export function BookModal({
   refresh: () => void;
 }) {
   const b = useData<Detail>("books/" + id);
-  return b ? <Editor b={b} close={close} refresh={refresh} /> : null;
+  return b ? (
+    <Editor b={b} close={close} refresh={refresh} />
+  ) : (
+    <Modal close={close}>
+      <Loading failed={b === null}>Opening book…</Loading>
+    </Modal>
+  );
 }
 function Editor({
   b,
@@ -115,15 +129,18 @@ function Editor({
     [busy, wait] = useState(""),
     [reading, read] = useState(false);
   const source = (k: string) => b.history.find((h) => h.field === k)?.source;
+  const edits = {
+    ...Object.fromEntries(
+      names.filter((k) => fields[k] !== b[k]).map((k) => [k, fields[k]]),
+    ),
+    ...candidate?.edits,
+  };
   async function find() {
     wait("Looking up…");
 
     try {
       const m = await lookupMetadata(code);
-      const edits = Object.fromEntries(
-        names.filter((k) => fields[k] !== b[k]).map((k) => [k, fields[k]]),
-      );
-      show(proposal(b, code.trim(), m, { ...edits, ...candidate?.edits }));
+      show(proposal(b, code.trim(), m, edits));
     } catch (e) {
       notify(String(e));
     } finally {
@@ -196,7 +213,11 @@ function Editor({
                 Read book
               </button>
             )}
-            <a className="btn" href={"/api/books/" + b.id + "/file"}>
+            <a
+              className="btn"
+              href={"/api/books/" + b.id + "/file"}
+              onClick={() => notify("Starting EPUB download…")}
+            >
               <Download />
               EPUB
             </a>
@@ -214,7 +235,7 @@ function Editor({
       {b.invalid ? (
         <p className="warning">{b.invalid}</p>
       ) : (
-        <form onSubmit={save}>
+        <>
           <div className="lookup">
             <b>Open Library</b>
             <input
@@ -230,68 +251,81 @@ function Editor({
             />
             <button type="button" disabled={!code || !!busy} onClick={find}>
               <Search />
-              {busy || "Look up"}
+              {busy === "Looking up…" ? busy : "Look up"}
             </button>
           </div>
-          {candidate ? (
-            <>
-              <p>
-                Compare &amp; edit fields. Only checked changes will be saved.
-              </p>
-              <EditFields p={candidate} disabled={!!busy} change={show} />
-            </>
-          ) : (
-            <div className="fields">
-              {names.map((k) => (
-                <div key={k} className={k === "description" ? "full" : ""}>
-                  <label>
-                    {k === "isbn" ? "ISBN" : k} <small>{source(k)}</small>
-                    {React.createElement(
-                      k === "description" ? "textarea" : "input",
-                      {
-                        value: fields[k],
-                        disabled: !!busy,
-                        onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
-                          set({ ...fields, [k]: e.target.value }),
-                      },
-                    )}
-                  </label>
-                </div>
+          <EditionPicker
+            book={{ ...b, ...edits }}
+            disabled={!!busy}
+            selected={
+              candidate?.source.startsWith("OL") ? candidate.source : undefined
+            }
+            choose={(id, match) => {
+              if (match.fields.isbn) lookup(match.fields.isbn);
+              show(editionProposal(b, id, match, edits));
+            }}
+          />
+          <form onSubmit={save}>
+            {candidate ? (
+              <>
+                <p>
+                  Compare &amp; edit fields. Only checked changes will be saved.
+                </p>
+                <EditFields p={candidate} disabled={!!busy} change={show} />
+              </>
+            ) : (
+              <div className="fields">
+                {names.map((k) => (
+                  <div key={k} className={k === "description" ? "full" : ""}>
+                    <label>
+                      {k === "isbn" ? "ISBN" : k} <small>{source(k)}</small>
+                      {React.createElement(
+                        k === "description" ? "textarea" : "input",
+                        {
+                          value: fields[k],
+                          disabled: !!busy,
+                          onChange: (e: React.ChangeEvent<HTMLInputElement>) =>
+                            set({ ...fields, [k]: e.target.value }),
+                        },
+                      )}
+                    </label>
+                  </div>
+                ))}
+              </div>
+            )}
+            <details>
+              <summary>
+                <History /> Metadata history
+              </summary>
+              {b.history.map((h, i) => (
+                <p key={i}>
+                  <b>{h.field}</b> ·{" "}
+                  {h.url ? (
+                    <a target="_blank" rel="noreferrer" href={h.url}>
+                      {h.source}
+                    </a>
+                  ) : (
+                    h.source
+                  )}{" "}
+                  · {when(h.stamp)}
+                  <br />
+                  {h.previous && h.previous + " → "}
+                  {h.value || "Cleared"}
+                </p>
               ))}
-            </div>
-          )}
-          <details>
-            <summary>
-              <History /> Metadata history
-            </summary>
-            {b.history.map((h, i) => (
-              <p key={i}>
-                <b>{h.field}</b> ·{" "}
-                {h.url ? (
-                  <a target="_blank" rel="noreferrer" href={h.url}>
-                    {h.source}
-                  </a>
-                ) : (
-                  h.source
-                )}{" "}
-                · {when(h.stamp)}
-                <br />
-                {h.previous && h.previous + " → "}
-                {h.value || "Cleared"}
-              </p>
-            ))}
-          </details>
-          <footer>
-            <small>{b.path}</small>
-            <button
-              disabled={!!busy || candidate?.selected.length === 0}
-              className="primary"
-            >
-              <Check />
-              Save changes
-            </button>
-          </footer>
-        </form>
+            </details>
+            <footer>
+              <small>{b.path}</small>
+              <button
+                disabled={!!busy || candidate?.selected.length === 0}
+                className="primary"
+              >
+                <Check />
+                {busy === "Saving…" ? busy : "Save changes"}
+              </button>
+            </footer>
+          </form>
+        </>
       )}
     </Modal>
   );

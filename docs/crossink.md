@@ -20,6 +20,8 @@ Send `START:<filename>:<bytes>:<directory>`, wait for `READY`, then send binary 
 
 **Collision handling matters.** The [v1.5.1 WebSocket handler](https://github.com/uxjulia/CrossInk/blob/v1.5.1/src/network/CrossPointWebServer.cpp) rejects existing paths. The [HTTP upload documentation](https://github.com/uxjulia/CrossInk/blob/v1.5.1/docs/webserver-endpoints.md) describes overwriting them. Never retry a collision through HTTP.
 
+The [CrossInk 2.1.0 WebSocket handler](https://github.com/uxjulia/CrossInk/blob/v2.1.0/src/network/CrossPointWebServer.cpp) writes to a staging file, removes it when its client disconnects early and publishes the destination only after syncing and closing the file. BookSync only interrupts incomplete transfers on known staged builds. Other versions finish the current file and verify its size before stopping.
+
 ## Away from home
 
 Use [Create Hotspot](https://github.com/uxjulia/CrossInk/blob/v1.5.1/docs/webserver.md) and the reader’s own upload page from a phone. The hotspot is open and the file server is unauthenticated. Use it in a trusted setting and exit immediately afterward. Keep the reader off the public internet. Tailscale provides private access to BookSync on Debian. The server can reconcile manual uploads once the reader reconnects at home.

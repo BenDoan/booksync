@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { UploadMeter } from "./upload";
+import { useState, useEffect } from "react";
 import {
   Tablet,
   RefreshCw,
@@ -11,6 +12,7 @@ import {
   api,
   Device,
   Library,
+  Loading,
   Modal,
   notify,
   readerName,
@@ -27,42 +29,92 @@ type Item = {
   exact?: boolean;
   suggestions?: { id: string; title: string; author: string }[];
 };
-const groupNames = {
+export const groupNames = {
   missing: "Missing",
   unchanged: "Up to date",
   outdated: "Outdated",
   device: "Device only",
   conflict: "Conflicts",
 };
-type Group = keyof typeof groupNames;
+export type Group = keyof typeof groupNames;
 type Preview = { scan: Scan; groups: Record<Group, Item[]> };
-export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
+const feedback = {
+  scan: "Connecting to reader…",
+  send: "Starting sync…",
+  update: "Preparing update…",
+  cancel: "Cancelling scan…",
+  "cancel-upload": "Stopping upload…",
+  import: "Importing…",
+  match: "Matching…",
+  ignore: "Ignoring…",
+};
+const completed = {
+  import: "Book imported into library",
+  match: "Book matched",
+  ignore: "Book ignored",
+};
+type Review = keyof typeof completed;
+type Command = keyof typeof feedback;
+export function Devices({
+  d,
+  refresh,
+  group,
+  tab,
+}: {
+  d: Device;
+  refresh: () => void;
+  group: Group;
+  tab: (k: Group) => void;
+}) {
   const [host, set] = useState(d.scan?.host || ""),
-    [group, tab] = useState<Group>("missing"),
+    [pending, setPending] = useState<Command>(),
+    [failure, setFailure] = useState(""),
     [item, review] = useState<Item>(),
     [q, search] = useState(""),
     [version, reload] = useState(0),
     [limit, more] = useState(50);
+  useEffect(() => {
+    more(50);
+    review(undefined);
+    search("");
+    setFailure("");
+  }, [group]);
   const preview = useData<Preview>(
     "preview",
     version + (d.scan?.at || 0) + (d.busy ? 0 : d.done || 0),
   );
   const results = useData<Library>("books?q=" + encodeURIComponent(q));
   const scanning = d.phase === "Scanning" || d.phase === "Cancelling";
-  const online = d.phase === "Ready" && !d.busy;
-  async function command(action: string, payload: object = {}) {
+  const busy = d.busy || !!pending;
+  const stopped = d.phase === "Cancelled" && d.unit === "upload";
+  const online = (d.phase === "Ready" || stopped) && !busy;
+  const transferring = ["Preparing", "Uploading", "Stopping"].includes(d.phase);
+  const finishFile = !!d.size && (!d.can_abort || d.sent === d.size);
+  async function command(action: Command, payload: object = {}) {
+    if (
+      pending ||
+      (d.busy && action !== "cancel" && action !== "cancel-upload")
+    )
+      return;
+    setPending(action);
+    setFailure("");
     try {
-      await api("device/" + action, payload);
+      if (action === "import" || action === "match" || action === "ignore") {
+        await api("device/review", { action, path: item?.path, ...payload });
+        notify(completed[action]);
+        review(undefined);
+        search("");
+        reload((v) => v + 1);
+      } else {
+        await api("device/" + action, payload);
+      }
       refresh();
-      reload(version + 1);
-      review(undefined);
-      search("");
     } catch (e) {
-      notify(String(e));
+      if (item) setFailure(String(e));
+      else notify(String(e));
+    } finally {
+      setPending(undefined);
     }
-  }
-  function resolve(action: string, id?: string) {
-    command("review", { path: item?.path, action, id });
   }
   return (
     <>
@@ -73,11 +125,11 @@ export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
             <Tablet />
           </div>
           <div>
-            <h3>{readerName(d.scan)}</h3>
+            <h3>{readerName(d.live)}</h3>
             <small>
-              {d.scan
-                ? "CrossInk " + d.scan.version + " · " + d.scan.host
-                : "CrossInk · Wi-Fi"}
+              {d.live
+                ? "CrossInk " + d.live.version + " · " + d.live.host
+                : "Wi-Fi"}
             </small>
           </div>
           <span className={"pill " + (online ? "online" : "")}>{d.phase}</span>
@@ -89,7 +141,7 @@ export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
         <div className="row">
           <button
             className="primary"
-            disabled={d.busy}
+            disabled={busy}
             onClick={() => command("scan", { host: "" })}
           >
             <Wifi />
@@ -102,13 +154,18 @@ export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
             onChange={(e) => set(e.target.value)}
           />
           <button
-            disabled={!host || d.busy}
+            disabled={!host || busy}
             onClick={() => command("scan", { host: host.trim() })}
           >
             <RefreshCw />
             Connect & scan
           </button>
         </div>
+        {pending && !item && (
+          <div className="toast">
+            <Loading>{feedback[pending]}</Loading>
+          </div>
+        )}
         <p>Last contact · {when(d.last || d.scan?.at)}</p>
         {d.error && (
           <div className="warning">
@@ -126,7 +183,7 @@ export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
                   : ""}
               </strong>
               <button
-                disabled={d.phase === "Cancelling"}
+                disabled={!!pending || d.phase === "Cancelling"}
                 onClick={() => command("cancel")}
               >
                 Cancel scan
@@ -144,6 +201,43 @@ export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
               · {d.file}
             </small>
           </div>
+        ) : transferring ? (
+          <div className="scan-status">
+            <div className="between">
+              <strong role="status">
+                {d.phase === "Stopping"
+                  ? finishFile
+                    ? "Finishing current file…"
+                    : "Stopping…"
+                  : d.phase}{" "}
+                · {(d.done ?? 0) + 1} of {d.total}
+              </strong>
+              {(!finishFile || (d.done ?? 0) + 1 < (d.total ?? 0)) && (
+                <button
+                  disabled={!!pending || d.phase === "Stopping"}
+                  onClick={() => command("cancel-upload")}
+                >
+                  {finishFile ? "Stop after this file" : "Cancel upload"}
+                </button>
+              )}
+            </div>
+            <div>{d.file}</div>
+            {d.size ? (
+              <UploadMeter
+                size={d.size}
+                sent={d.sent ?? 0}
+                eta={d.eta}
+                finishing="Verifying file…"
+              />
+            ) : (
+              <progress aria-label="Preparing EPUB" />
+            )}
+          </div>
+        ) : stopped ? (
+          <p role="status">
+            Upload stopped · {d.done} of {d.total} completed. Sync missing books
+            to continue.
+          </p>
         ) : d.busy ? (
           <>
             <p>
@@ -184,17 +278,18 @@ export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
           Sync missing books
         </button>
       </div>
+      {!preview && d.scan && (
+        <Loading failed={preview === null}>Loading sync preview…</Loading>
+      )}
       {preview && d.scan && (
         <>
           <div className="tabs">
             {(Object.keys(groupNames) as Group[]).map((k) => (
               <button
                 key={k}
+                aria-pressed={group === k}
                 className={group === k ? "chosen" : ""}
-                onClick={() => {
-                  tab(k);
-                  more(50);
-                }}
+                onClick={() => tab(k)}
               >
                 {groupNames[k]} · {preview.groups[k].length}
               </button>
@@ -222,7 +317,13 @@ export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
                 </small>
               </div>
               {group === "device" && (
-                <button disabled={d.busy} onClick={() => review(r)}>
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    setFailure("");
+                    review(r);
+                  }}
+                >
                   Review
                 </button>
               )}
@@ -243,25 +344,45 @@ export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
         </>
       )}
       {item && (
-        <Modal close={() => review(undefined)}>
+        <Modal busy={!!pending} close={() => review(undefined)}>
           <h2>{item.title}</h2>
           <p>{item.path}</p>
+          {failure && (
+            <p className="warning" role="alert">
+              {failure}
+            </p>
+          )}
+          {pending && (
+            <div className="review-progress">
+              <Loading>
+                {feedback[pending]} {item.title}
+              </Loading>
+              <progress aria-label={feedback[pending]} />
+            </div>
+          )}
           <div className="row">
             <button
               disabled={!online}
               className="primary"
-              onClick={() => resolve("import")}
+              onClick={() => command("import")}
             >
-              Import to library
+              {pending === "import" ? "Importing…" : "Import to library"}
             </button>
-            <button onClick={() => resolve("ignore")}>Ignore</button>
+            <button disabled={busy} onClick={() => command("ignore")}>
+              Ignore
+            </button>
           </div>
           <h3>Match to a library book</h3>
           {item.suggestions?.map((v) => (
             <div key={v.id} className="line">
               {v.title} · {v.author} ·{" "}
               {item.exact ? "Exact match" : "Suggested"}
-              <button onClick={() => resolve("match", v.id)}>Match</button>
+              <button
+                disabled={busy}
+                onClick={() => command("match", { id: v.id })}
+              >
+                Match
+              </button>
             </div>
           ))}
           <label className="row">
@@ -269,15 +390,24 @@ export function Devices({ d, refresh }: { d: Device; refresh: () => void }) {
             <input
               type="search"
               aria-label="Find a book"
+              disabled={busy}
               placeholder="Find a book"
               value={q}
               onChange={(e) => search(e.target.value)}
             />
           </label>
+          {!results && (
+            <Loading failed={results === null}>Finding books…</Loading>
+          )}
           {results?.books.map((b) => (
             <div className="line" key={b.id}>
               {b.title} · {b.author}
-              <button onClick={() => resolve("match", b.id)}>Match</button>
+              <button
+                disabled={busy}
+                onClick={() => command("match", { id: b.id })}
+              >
+                Match
+              </button>
             </div>
           ))}
         </Modal>
