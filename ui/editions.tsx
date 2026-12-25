@@ -213,7 +213,7 @@ export function EditionPicker({
                   </button>
                 )}
                 <button disabled={active} onClick={() => select(e.id)}>
-                  Use edition
+                  Use all metadata
                 </button>
               </div>
             </div>

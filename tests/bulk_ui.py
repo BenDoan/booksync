@@ -182,6 +182,8 @@ def exercise(url, reader):
         assert store.listing("Disposable")["total"] == 0
         search.fill("")
         page.get_by_text("Reader sync", exact=True).click()
+        expect(page.get_by_role("heading", name="Reader", exact=True)).to_be_visible()
+        expect(page.get_by_text("Xteink", exact=False)).to_have_count(0)
         page.get_by_label("Reader IP address").fill(HOST)
         release = threading.Event()
         original = crossink.CrossInk.files
@@ -208,6 +210,31 @@ def exercise(url, reader):
         page.get_by_text("Connect & scan").click()
         expect(page.get_by_role("heading", name="Xteink X3")).to_be_visible()
         expect(page.get_by_text("Missing · 4")).to_be_visible()
+
+        # A cached inventory remains useful even with the reader offline.
+        def offline(route):
+            route.fulfill(
+                json={
+                    "phase": "Offline",
+                    "live": None,
+                    "busy": False,
+                    "scan": store.setting("scan"),
+                }
+            )
+
+        page.route("**/api/device", offline)
+        page.reload()
+        expect(page.get_by_text("Cached scan", exact=False)).to_be_visible()
+        expect(page.get_by_role("heading", name="Reader", exact=True)).to_be_visible()
+        expect(page.get_by_text("Xteink", exact=False)).to_have_count(0)
+        expect(page.get_by_text("CrossInk", exact=False)).to_have_count(0)
+        page.get_by_text("Library health", exact=True).click()
+        expect(
+            page.get_by_text("prepared for your reader", exact=False)
+        ).to_be_visible()
+        page.unroute("**/api/device", offline)
+        page.go_back()
+        expect(page.get_by_role("heading", name="Xteink X3")).to_be_visible()
         reader.pause = threading.Event()
         try:
             page.get_by_role("button", name="Sync missing books").click()
@@ -344,7 +371,7 @@ def exercise(url, reader):
             page.get_by_text("Look up selected").click()
             page.get_by_text("Choose edition", exact=True).click()
             expect(page.get_by_text("Update 0 books")).to_be_disabled()
-            page.get_by_text("Use edition").nth(1).click()
+            page.get_by_text("Use all metadata").nth(1).click()
             title = page.get_by_label("Title for Fifth", exact=True)
             expect(title).to_have_value("Edition title")
             title.fill("My title")

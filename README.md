@@ -48,7 +48,7 @@ The URL tracks the active tab, library health filter and sync preview group. Boo
 - Browser uploads show transferred bytes, file size and estimated time remaining for each file. **Cancel upload** stops the active transfer and skips queued files. Once the server has received a complete file, BookSync lets it finish processing. Each upload is limited to 256 MiB and 512 MiB expanded. Unreadable imports appear in **Library health** and are stored in `invalid/`. Validation checks ZIP integrity, package structure and reading order. It is not a full EPUB specification check.
 - **Look up** uses the [Open Library API](https://openlibrary.org/developers/api) and [Covers API](https://openlibrary.org/dev/docs/api/covers) on demand. Single and bulk lookups show the same editable comparison. All suggested changes start selected. Uncheck any fields or cover you want to keep unchanged, then save. The persistent queue shares a request budget across all users, spaces starts by at least 1.1 seconds, waits at least 3.1 seconds after ISBN cover requests, honors Retry-After and caches successful lookups for seven days.
 
-**Find ISBN** searches by title and author even when an ISBN is already present. Open a book or use the bulk review to compare editions. **Use ISBN only** proposes just the identifier. **Use edition** includes the other metadata and cover when available. Review the changes before saving.
+**Find ISBN** searches by title and author even when an ISBN is already present. Open a book or use the bulk review to compare editions. **Use ISBN only** proposes just the identifier. **Use all metadata** includes the other metadata and cover when available. Review the changes before saving.
 
 ### Bulk metadata updates
 

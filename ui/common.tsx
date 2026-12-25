@@ -12,20 +12,19 @@ export type Volume = {
   isbn_ok: number;
 };
 export type Library = { books: Volume[]; total: number };
-export type Scan = {
-  host: string;
+type ReaderIdentity = { device: string; host: string; version: string };
+export type Scan = ReaderIdentity & {
   count?: number;
   at: number;
-  device: string;
-  version: string;
 };
-export function readerName(scan?: Scan) {
-  return scan
-    ? "Xteink " + scan.device.replace(/^Xteink[ -]*/i, "")
-    : "Xteink reader";
+export function readerName(reader?: ReaderIdentity | null) {
+  return reader
+    ? "Xteink " + reader.device.replace(/^Xteink[ -]*/i, "")
+    : "Reader";
 }
 export type Device = {
   phase: string;
+  live?: ReaderIdentity | null;
   scan?: Scan;
   busy: boolean;
   last?: number;
@@ -74,7 +73,12 @@ export async function api<T>(
     );
   return r.json();
 }
-export function useData<T>(url: string, version = 0, interval = 0) {
+export function useData<T>(
+  url: string,
+  version = 0,
+  interval = 0,
+  keepOnError = false,
+) {
   // Hide results from a different search or chapter while keeping polls quiet.
   const [result, set] = useState<{ url: string; data: T | null }>();
   useEffect(() => {
@@ -87,7 +91,7 @@ export function useData<T>(url: string, version = 0, interval = 0) {
       } catch (e) {
         if (active) {
           set((prev) =>
-            prev?.url === url && interval ? prev : { url, data: null },
+            prev?.url === url && keepOnError ? prev : { url, data: null },
           );
           notify(String(e));
         }
@@ -100,7 +104,7 @@ export function useData<T>(url: string, version = 0, interval = 0) {
       active = false;
       clearTimeout(t);
     };
-  }, [url, version, interval]);
+  }, [url, version, interval, keepOnError]);
   return result?.url === url ? result.data : undefined;
 }
 export function Loading({

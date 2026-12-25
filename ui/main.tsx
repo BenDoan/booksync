@@ -128,7 +128,7 @@ function App() {
     query = useRef<HTMLInputElement>(null);
   const refresh = () => reload((v) => v + 1);
   const device = useData<Device>("device", version, 1200);
-  const health = useData<Health>("health", version, 5000);
+  const health = useData<Health>("health", version, 5000, true);
   const data = useData<Library>(
     "books?" + new URLSearchParams({ q, scope, page: String(page), sort }),
     version + (health?.ready || 0),
@@ -217,9 +217,7 @@ function App() {
     [tabs.health, HeartPulse],
     [tabs.sync, Tablet],
   ] as const;
-  const online =
-    device?.phase === "Ready" ||
-    (device?.phase === "Cancelled" && device.unit === "upload");
+  const online = !!device?.live;
   return (
     <div
       className="app"
@@ -259,7 +257,7 @@ function App() {
           <button onClick={() => change("Reader sync")}>
             <Tablet />
             <div>
-              {readerName(device?.scan)}
+              {readerName(device?.live)}
               <small>
                 <i className={online ? "live" : ""} />
                 {device?.phase || "Offline"}
@@ -456,7 +454,7 @@ function App() {
               </div>
               <p>
                 {health.total} books · {health.ready} prepared for{" "}
-                {device?.scan ? readerName(device.scan) : "your reader"}
+                {device?.live ? readerName(device.live) : "your reader"}
               </p>
               <div className="metrics">
                 {Object.entries(labels).map(([k, v]) => (

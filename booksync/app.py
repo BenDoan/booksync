@@ -74,10 +74,11 @@ def device_worker(stop):
                 raise ValueError("Reader changed")
             if sync.state["phase"] == "Offline":
                 sync.run_session("reconnect")
+            sync.state.update(live=identity)
             if sync.state["phase"] not in ("Interrupted", "Cancelled"):
                 sync.state.update(phase="Ready", last=time.time(), error="")
         except Exception:
-            sync.state.update(phase="Offline")
+            sync.state.update(phase="Offline", live=None)
         finally:
             sync.mutex.release()
 
@@ -85,7 +86,9 @@ def device_worker(stop):
 @asynccontextmanager
 async def lifespan(app):
     s.init()
-    sync.state.update(phase="Offline", error="", done=0, total=0, progress=0, file="")
+    sync.state.update(
+        phase="Offline", live=None, error="", done=0, total=0, progress=0, file=""
+    )
     stop = threading.Event()
     app.state.stop = stop
     workers = [
@@ -303,7 +306,7 @@ def action(action: str, payload: dict):
             sync.mutex.release()
         return {}
     sync.state.update(
-        phase="Connecting", error="", file="", done=0, total=0, progress=0
+        phase="Connecting", live=None, error="", file="", done=0, total=0, progress=0
     )
 
     def execute():
@@ -314,7 +317,9 @@ def action(action: str, payload: dict):
             if sync.state["phase"] != "Cancelled":
                 sync.state.update(phase="Ready", file="", progress=0, last=time.time())
         except Exception as exc:
-            sync.state.update(phase="Interrupted", error=str(exc) or type(exc).__name__)
+            sync.state.update(
+                phase="Interrupted", live=None, error=str(exc) or type(exc).__name__
+            )
         finally:
             sync.mutex.release()
 

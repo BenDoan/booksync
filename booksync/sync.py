@@ -346,7 +346,9 @@ def review(path, action, id=""):
 
 
 def run_session(command, host="", update="", stop=None):
-    state.update(error="", phase="Connecting", progress=0, file="", done=0, total=0)
+    state.update(
+        error="", live=None, phase="Connecting", progress=0, file="", done=0, total=0
+    )
     if command == "scan":
         host, port = (host, 81) if host else discover()
         dev = CrossInk(host, port)
@@ -358,13 +360,16 @@ def run_session(command, host="", update="", stop=None):
             "key"
         ] != s.setting("scan", {}).get("key"):
             raise ValueError("Reader changed. Scan again.")
+    state.update(live=identity)
     key = identity["key"]
     try:
         paths = scan(dev, identity)
     except Exception:
         if not cancelled.is_set():
             raise
-        state.update(phase="Cancelled", file="", progress=0, eta=None, error="")
+        state.update(
+            phase="Cancelled", live=None, file="", progress=0, eta=None, error=""
+        )
         return
     if command == "scan":
         s.put("reader", dict(host=host, port=port, key=key))
@@ -490,4 +495,6 @@ def session(*args, **kwargs):
             if state["phase"] != "Cancelled":
                 state.update(phase="Ready", file="", progress=0, last=time.time())
         except Exception as exc:
-            state.update(phase="Interrupted", error=str(exc) or type(exc).__name__)
+            state.update(
+                phase="Interrupted", live=None, error=str(exc) or type(exc).__name__
+            )

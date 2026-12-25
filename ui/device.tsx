@@ -125,11 +125,11 @@ export function Devices({
             <Tablet />
           </div>
           <div>
-            <h3>{readerName(d.scan)}</h3>
+            <h3>{readerName(d.live)}</h3>
             <small>
-              {d.scan
-                ? "CrossInk " + d.scan.version + " · " + d.scan.host
-                : "CrossInk · Wi-Fi"}
+              {d.live
+                ? "CrossInk " + d.live.version + " · " + d.live.host
+                : "Wi-Fi"}
             </small>
           </div>
           <span className={"pill " + (online ? "online" : "")}>{d.phase}</span>
