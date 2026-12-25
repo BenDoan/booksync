@@ -2,6 +2,7 @@
 
 import email.utils
 import json
+import logging
 import math
 import os
 import re
@@ -9,7 +10,7 @@ import socket
 import ssl
 import time
 from http import HTTPStatus
-from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 
@@ -21,11 +22,50 @@ BASE = "https://openlibrary.org"
 COVERS = "https://covers.openlibrary.org"
 TTL = 7 * 86400
 TIMEOUT = 15
+log = logging.getLogger(__name__)
+
+
+class BlockedRedirect(ValueError):
+    pass
+
+
+def redirect_target(source, location):
+    # Validate with the same URL parser used to send the queued request.
+    if not location or not location.strip():
+        raise BlockedRedirect("BookSync blocked a redirect with no destination.")
+    try:
+        origin = httpx.URL(source).copy_with(fragment=None)
+        target = origin.join(location).copy_with(fragment=None)
+    except (ValueError, httpx.InvalidURL, UnicodeError) as exc:
+        raise BlockedRedirect("BookSync blocked a malformed redirect.") from exc
+    host = target.raw_host.decode("ascii")
+    if not re.fullmatch(r"[a-z0-9.-]{1,253}", host):
+        raise BlockedRedirect("BookSync blocked a redirect with an invalid hostname.")
+    if target.scheme != "https":
+        reason = "HTTPS is required"
+    elif target.userinfo or target.port not in (None, 443):
+        reason = "credentials or a nonstandard port"
+    elif host not in {
+        "openlibrary.org",
+        "covers.openlibrary.org",
+        "archive.org",
+    } and not host.endswith(".archive.org"):
+        reason = "untrusted hostname"
+    elif origin == target:
+        reason = "redirect loop"
+    else:
+        return str(target)
+    raise BlockedRedirect(f"BookSync blocked a redirect to {host} ({reason}).")
 
 
 def cached(url, redirects=0):
     if redirects > 5:
-        raise ValueError("Too many redirects from Open Library")
+        log.warning(
+            "Open Library redirect limit exceeded host=%s hops=%d",
+            urlsplit(url).hostname,
+            redirects,
+        )
+        raise ValueError("Too many redirects from Open Library.")
     with s.db() as c:
         row = c.execute("select * from requests where url=?", (url,)).fetchone()
         if not row or (row["status"] != "pending" and row["until"] < time.time()):
@@ -37,7 +77,7 @@ def cached(url, redirects=0):
         if row["status"] == "pending":
             return None
         if row["status"] == "redirect":
-            target = row["body"].decode()
+            target = redirect_target(url, row["body"].decode())
         elif row["status"] == "failed":
             reason = row["error"] or "Open Library was unavailable."
             wait = max(1, math.ceil(row["until"] - time.time()))
@@ -64,6 +104,8 @@ def retry_after(value):
 
 def failure_reason(exc, stage):
     # Keep server response bodies, URLs and raw connection details out of the UI.
+    if isinstance(exc, BlockedRedirect):
+        return str(exc)
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code
         try:
@@ -120,6 +162,9 @@ def tick():
     s.put("next_request", now + delay)
     error = None
     stage = "request"
+    host = urlsplit(url).hostname
+    response = None
+    started = time.monotonic()
     try:
         response = httpx.get(
             url,
@@ -133,20 +178,14 @@ def tick():
         delay = max(delay, retry_after(response.headers.get("Retry-After", "")))
         if response.is_redirect:
             stage = "redirect"
-            target = urljoin(url, response.headers["location"])
-            parsed = urlsplit(target)
-            if (
-                parsed.scheme != "https"
-                or parsed.hostname
-                not in {
-                    "openlibrary.org",
-                    "covers.openlibrary.org",
-                    "archive.org",
-                    "www.archive.org",
-                }
-                or target == url
-            ):
-                raise ValueError("Unsupported redirect")
+            target = redirect_target(url, response.headers.get("location"))
+            log.debug(
+                "Open Library redirect allowed host=%s target=%s status=%d attempt=%d",
+                host,
+                urlsplit(target).hostname,
+                response.status_code,
+                attempt,
+            )
             status, body = "redirect", target.encode()
         elif response.status_code != 404:
             response.raise_for_status()
@@ -162,6 +201,29 @@ def tick():
         body = None
         status = "pending" if attempt < 4 else "failed"
         until = time.time() + max(delay, 2**attempt if attempt < 4 else 60)
+        log.warning(
+            "Open Library request failed host=%s stage=%s status=%s attempt=%d/4 "
+            "state=%s retry_in=%.1fs elapsed=%.2fs exception=%s reason=%s",
+            host,
+            stage,
+            response.status_code if response is not None else "-",
+            attempt,
+            status,
+            until - time.time(),
+            time.monotonic() - started,
+            type(exc).__name__,
+            error,
+        )
+    else:
+        log.debug(
+            "Open Library request complete host=%s stage=%s status=%d attempt=%d bytes=%d elapsed=%.2fs",
+            host,
+            stage,
+            response.status_code,
+            attempt,
+            len(response.content),
+            time.monotonic() - started,
+        )
     s.put("next_request", time.time() + delay)
     with s.db() as c:
         c.execute(

@@ -201,6 +201,82 @@ class Storage(unittest.TestCase):
                 self.assertEqual(match["cover_status"], status)
                 self.assertEqual(bool(match["cover"]), status == "available")
 
+    def test_archive_cover_redirect(self):
+        source = metadata.COVERS + "/b/id/42-L.jpg"
+        target = "https://ia801234.us.archive.org/private-path?signature=secret"
+        image = Book(fixture()).cover()
+        self.assertIsNone(metadata.cached(source))
+        with (
+            patch.object(
+                metadata.httpx,
+                "get",
+                side_effect=[
+                    httpx.Response(302, headers={"Location": target}),
+                    httpx.Response(
+                        200, content=image, request=httpx.Request("GET", target)
+                    ),
+                ],
+            ) as get,
+            self.assertLogs(metadata.log, level="DEBUG") as logs,
+        ):
+            metadata.tick()
+            self.assertIsNone(metadata.cached(source))
+            metadata.tick()
+            self.assertEqual(get.call_count, 1)
+            s.put("next_request", 0)
+            metadata.tick()
+            self.assertEqual(get.call_args.args[0], target)
+            self.assertEqual(metadata.cached(source), image)
+        output = " ".join(logs.output)
+        self.assertIn("redirect allowed", output)
+        self.assertIn("target=ia801234.us.archive.org", output)
+        self.assertIn("status=200", output)
+        self.assertNotIn("secret", output)
+        self.assertNotIn("private-path", output)
+
+    def test_blocked_redirect_logging(self):
+        source = metadata.COVERS + "/b/id/42-L.jpg"
+        for location in [
+            "http://ia.archive.org/",
+            "https://badarchive.org/",
+            "https://archive.org.example.com/",
+            "https://archive.org:8080/",
+            "https://user:pass@archive.org/",
+            source + "#loop",
+            None,
+        ]:
+            with (
+                self.subTest(location=location),
+                self.assertRaises(metadata.BlockedRedirect),
+            ):
+                metadata.redirect_target(source, location)
+        self.assertEqual(
+            metadata.redirect_target(source, "/other"), metadata.COVERS + "/other"
+        )
+        self.assertIsNone(metadata.cached(source))
+        response = httpx.Response(
+            302, headers={"Location": "https://untrusted.example/path?token=secret"}
+        )
+        with (
+            patch.object(metadata.httpx, "get", return_value=response),
+            self.assertLogs(metadata.log) as logs,
+        ):
+            metadata.tick()
+        message = " ".join(logs.output)
+        for detail in [
+            "untrusted.example",
+            "untrusted hostname",
+            "status=302",
+            "attempt=1/4",
+            "retry_in=",
+        ]:
+            self.assertIn(detail, message)
+        self.assertNotIn("secret", message)
+        with s.db() as c:
+            self.assertEqual(
+                c.execute("select count(*) from requests").fetchone()[0], 1
+            )
+
     def test_cover_failure_details(self):
         refused = httpx.ConnectError("private connection details")
         refused.__cause__ = ConnectionRefusedError()
@@ -234,7 +310,7 @@ class Storage(unittest.TestCase):
                         headers={"Location": "https://invalid.example/"},
                         request=request,
                     ),
-                    "redirect",
+                    "redirect to invalid.example",
                 ),
             ]:
                 with self.subTest(reason=reason):
