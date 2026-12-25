@@ -28,6 +28,7 @@ export type Match = {
   fields: Partial<Fields>;
   url: string;
   cover: string;
+  cover_error?: string | null;
   cover_status?: "available" | "missing" | "failed";
 };
 

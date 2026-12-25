@@ -29,9 +29,13 @@ def lookup(code):
         }
     if code == "1234":
         raise ValueError("Invalid ISBN")
+    failed = code == "9780141439518"
     return {
         "fields": {"title": "Updated " + code, "publisher": "New press", "isbn": code},
-        "cover_status": "missing",
+        "cover_status": "failed" if failed else "missing",
+        "cover_error": "HTTP 429 Too Many Requests. Tried 4 times. Retry in 60 seconds."
+        if failed
+        else None,
         "url": "https://example.org/" + code,
         "cover": "",
     }
@@ -186,7 +190,9 @@ def exercise(url, reader):
         missing_cover = page.get_by_text(
             "No cover found on Open Library for this edition."
         )
-        expect(missing_cover).to_contain_text("Your current cover will be kept.")
+        failed_cover = page.get_by_text("HTTP 429 Too Many Requests")
+        expect(failed_cover).to_contain_text("Your current cover will be kept.")
+        expect(failed_cover).to_contain_text("Retry in 60 seconds.")
         expect(page.get_by_label("Title for First", exact=True)).to_have_value(
             "Updated 9780141439518"
         )
@@ -341,7 +347,8 @@ def exercise(url, reader):
         page.get_by_label("ISBN for Fourth").fill("1234")
         page.get_by_text("Look up selected").click()
         expect(page.get_by_text("Update 3 books")).to_be_enabled()
-        expect(missing_cover).to_have_count(3)
+        expect(missing_cover).to_have_count(2)
+        expect(failed_cover).to_be_visible()
         assert store.get(ids["First"])["title"] == "First"
         page.get_by_text("Clear all").click()
         expect(page.get_by_text("Update 0 books")).to_be_disabled()
