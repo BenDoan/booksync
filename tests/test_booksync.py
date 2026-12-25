@@ -201,6 +201,67 @@ class Storage(unittest.TestCase):
                 self.assertEqual(match["cover_status"], status)
                 self.assertEqual(bool(match["cover"]), status == "available")
 
+    def test_cover_failure_details(self):
+        refused = httpx.ConnectError("private connection details")
+        refused.__cause__ = ConnectionRefusedError()
+        url = metadata.COVERS + "/b/id/42-L.jpg?default=false"
+        request = httpx.Request("GET", url)
+        with patch.object(metadata.httpx, "get") as get:
+            get.return_value = httpx.Response(
+                200, json={"title": "Island", "covers": [42]}, request=request
+            )
+            metadata.lookup("OL2M")
+            metadata.tick()
+            for response, reason in [
+                (
+                    httpx.Response(
+                        429, headers={"Retry-After": "120"}, request=request
+                    ),
+                    "HTTP 429 Too Many Requests",
+                ),
+                (httpx.Response(503, request=request), "HTTP 503 Service Unavailable"),
+                (httpx.ReadTimeout("private connection details"), "timed out"),
+                (refused, "refused the connection"),
+                (
+                    httpx.Response(
+                        200, content=b"private connection details", request=request
+                    ),
+                    "unreadable",
+                ),
+                (
+                    httpx.Response(
+                        302,
+                        headers={"Location": "https://invalid.example/"},
+                        request=request,
+                    ),
+                    "redirect",
+                ),
+            ]:
+                with self.subTest(reason=reason):
+                    get.side_effect = [response] * 4
+                    for attempt in range(4):
+                        self.assertEqual(metadata.lookup("OL2M"), {"pending": True})
+                        s.put("next_request", 0)
+                        with s.db() as c:
+                            c.execute("update requests set until=0 where url=?", (url,))
+                        metadata.tick()
+                    result = metadata.lookup("OL2M")
+                    self.assertEqual(result["cover_status"], "failed")
+                    self.assertIn(reason, result["cover_error"])
+                    self.assertIn("Tried 4 times", result["cover_error"])
+                    self.assertNotIn("private", result["cover_error"])
+                    self.assertEqual(result["fields"]["title"], "Island")
+                    with s.db() as c:
+                        c.execute("update requests set until=0 where url=?", (url,))
+            get.side_effect = None
+            get.return_value = httpx.Response(404, request=request)
+            self.assertEqual(metadata.lookup("OL2M"), {"pending": True})
+            s.put("next_request", 0)
+            metadata.tick()
+            result = metadata.lookup("OL2M")
+            self.assertEqual(result["cover_status"], "missing")
+            self.assertIsNone(result["cover_error"])
+
     def test_public_origin_behind_proxy(self):
         origin = "https://demo.example.org"
         headers = {"origin": origin, "host": "internal:3000"}

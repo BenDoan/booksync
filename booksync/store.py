@@ -78,6 +78,10 @@ def init():
         create table if not exists requests(url text primary key,status text,body blob,until real,attempt int);
         update jobs set status='queued' where status='running';
         """)
+        if "error" not in {
+            row["name"] for row in c.execute("pragma table_info(requests)")
+        }:
+            c.execute("alter table requests add column error text")
         if "size" not in {
             row["name"] for row in c.execute("pragma table_info(outgoing)")
         }:

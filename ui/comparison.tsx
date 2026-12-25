@@ -82,7 +82,7 @@ export function CoverNotice({ p }: { p: Proposal }) {
     <div className="warning">
       {status === "missing"
         ? "No cover found on Open Library for this edition."
-        : "Couldn’t load the cover from Open Library. Try again later."}
+        : `Couldn’t load the cover from Open Library. ${p.match.cover_error || "Try again later."}`}
       {p.current.cover && " Your current cover will be kept."}
     </div>
   );

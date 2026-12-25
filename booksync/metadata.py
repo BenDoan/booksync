@@ -2,9 +2,13 @@
 
 import email.utils
 import json
+import math
 import os
 import re
+import socket
+import ssl
 import time
+from http import HTTPStatus
 from urllib.parse import urlencode, urljoin, urlsplit
 
 import httpx
@@ -16,6 +20,7 @@ from .normalize import language, publication_date
 BASE = "https://openlibrary.org"
 COVERS = "https://covers.openlibrary.org"
 TTL = 7 * 86400
+TIMEOUT = 15
 
 
 def cached(url, redirects=0):
@@ -25,7 +30,8 @@ def cached(url, redirects=0):
         row = c.execute("select * from requests where url=?", (url,)).fetchone()
         if not row or (row["status"] != "pending" and row["until"] < time.time()):
             c.execute(
-                "insert or replace into requests values(?,'pending',null,0,0)", (url,)
+                "insert or replace into requests(url,status,body,until,attempt) values(?,'pending',null,0,0)",
+                (url,),
             )
             return None
         if row["status"] == "pending":
@@ -33,7 +39,12 @@ def cached(url, redirects=0):
         if row["status"] == "redirect":
             target = row["body"].decode()
         elif row["status"] == "failed":
-            raise ValueError("Open Library unavailable. Try again later.")
+            reason = row["error"] or "Open Library was unavailable."
+            wait = max(1, math.ceil(row["until"] - time.time()))
+            unit = "second" if wait == 1 else "seconds"
+            raise ValueError(
+                f"{reason} Tried {row['attempt']} times. Retry in {wait} {unit}."
+            )
         else:
             return row["body"]
     return cached(target, redirects + 1)
@@ -49,6 +60,43 @@ def retry_after(value):
             )
         except (ValueError, TypeError, OverflowError):
             return 0
+
+
+def failure_reason(exc, stage):
+    # Keep server response bodies, URLs and raw connection details out of the UI.
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        try:
+            phrase = HTTPStatus(code).phrase
+        except ValueError:
+            phrase = "Request failed"
+        return f"HTTP {code} {phrase}."
+    if isinstance(exc, httpx.ConnectTimeout):
+        return f"The connection timed out after {TIMEOUT} seconds."
+    if isinstance(exc, httpx.TimeoutException):
+        return f"The request timed out after {TIMEOUT} seconds."
+    if isinstance(exc, httpx.ConnectError):
+        cause = exc
+        while cause.__cause__ is not None:
+            cause = cause.__cause__
+        if isinstance(cause, socket.gaierror):
+            return "DNS lookup failed for the server."
+        if isinstance(cause, ssl.SSLCertVerificationError):
+            return "BookSync could not verify the server’s TLS certificate."
+        if isinstance(cause, ConnectionRefusedError):
+            return "The server refused the connection."
+        return "BookSync could not connect to the server."
+    if isinstance(exc, httpx.RequestError):
+        return f"The network request failed ({type(exc).__name__})."
+    if stage == "redirect":
+        return "BookSync blocked an invalid or unsupported redirect."
+    if stage == "image":
+        if str(exc) == "Image exceeds 40 megapixels":
+            return "The image exceeds the 40 megapixel limit."
+        return "The server returned an unreadable or unsupported image."
+    if stage == "json":
+        return "The server returned invalid metadata."
+    return f"The request failed ({type(exc).__name__})."
 
 
 def tick():
@@ -70,6 +118,8 @@ def tick():
     attempt = row["attempt"] + 1
     status, body, until = "done", b"", now + TTL
     s.put("next_request", now + delay)
+    error = None
+    stage = "request"
     try:
         response = httpx.get(
             url,
@@ -78,10 +128,11 @@ def tick():
                     "BookSync/1.0 " + os.getenv("BOOKSYNC_CONTACT", "")
                 ).strip()
             },
-            timeout=15,
+            timeout=TIMEOUT,
         )
         delay = max(delay, retry_after(response.headers.get("Retry-After", "")))
         if response.is_redirect:
+            stage = "redirect"
             target = urljoin(url, response.headers["location"])
             parsed = urlsplit(target)
             if (
@@ -101,17 +152,21 @@ def tick():
             response.raise_for_status()
             body = response.content
             if urlsplit(url).path.endswith(".json"):
+                stage = "json"
                 json.loads(body)
             else:
+                stage = "image"
                 image(body, (64, 64))
-    except Exception:
+    except Exception as exc:
+        error = failure_reason(exc, stage)
+        body = None
         status = "pending" if attempt < 4 else "failed"
         until = time.time() + max(delay, 2**attempt if attempt < 4 else 60)
     s.put("next_request", time.time() + delay)
     with s.db() as c:
         c.execute(
-            "update requests set status=?,body=?,until=?,attempt=? where url=?",
-            (status, body, until, attempt, url),
+            "update requests set status=?,body=?,until=?,attempt=?,error=? where url=?",
+            (status, body, until, attempt, error, url),
         )
 
 
@@ -265,10 +320,12 @@ def lookup(raw):
     )
     if not cid and not code:
         cover = ""
+    cover_error = None
     try:
         pic = cached(cover) if cover else b""
         cover_status = "available" if pic else "missing"
-    except ValueError:
+    except ValueError as exc:
+        cover_error = str(exc)
         pic = b""
         cover_status = "failed"
     if pic is None:
@@ -278,4 +335,5 @@ def lookup(raw):
         url=url,
         cover=cover if pic else "",
         cover_status=cover_status,
+        cover_error=cover_error,
     )
