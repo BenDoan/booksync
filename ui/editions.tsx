@@ -94,7 +94,7 @@ export function EditionPicker({
         choose(
           id,
           isbnOnly
-            ? { ...match, fields: { isbn: match.fields.isbn }, cover: "" }
+            ? { url: match.url, fields: { isbn: match.fields.isbn }, cover: "" }
             : match,
         );
         expand(false);
@@ -130,11 +130,12 @@ export function EditionPicker({
           : works?.works.length
             ? works.works[0].title + " · " + works.works[0].author
             : works
-              ? "No matches. Try editing your search."
-              : "Search by title and author"}
+              ? "No English matches on this page."
+              : "Search English editions by title and author"}
       </small>
       {open && (
         <>
+          <small>Showing English editions only.</small>
           <form
             className="row"
             onSubmit={(e) => {
@@ -175,7 +176,9 @@ export function EditionPicker({
                 {works.works.map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.title} · {w.author}{" "}
-                    {w.count ? "(" + w.count + " editions)" : ""}
+                    {w.count
+                      ? "(" + w.count + " editions across all languages)"
+                      : ""}
                   </option>
                 ))}
               </select>
@@ -219,7 +222,10 @@ export function EditionPicker({
             </div>
           ))}
           {options && !options.editions.length && (
-            <p>No editions found for this work.</p>
+            <p>
+              No English editions found on this page.
+              {options.more && " Try More editions."}
+            </p>
           )}
           <div className="row">
             {page > 1 && (

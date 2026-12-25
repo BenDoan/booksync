@@ -75,6 +75,19 @@ export async function apply(p: Proposal) {
   );
 }
 
+export function CoverNotice({ p }: { p: Proposal }) {
+  const status = p.match.cover_status;
+  if (status !== "missing" && status !== "failed") return null;
+  return (
+    <div className="warning">
+      {status === "missing"
+        ? "No cover found on Open Library for this edition."
+        : "Couldn’t load the cover from Open Library. Try again later."}
+      {p.current.cover && " Your current cover will be kept."}
+    </div>
+  );
+}
+
 export function EditFields({
   p,
   disabled,

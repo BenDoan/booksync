@@ -15,6 +15,7 @@ import { api, Cover, Loading, Modal, notify, useData, when } from "./common";
 import { names, lookupMetadata, type Detail, type Fields } from "./metadata";
 import {
   apply,
+  CoverNotice,
   EditFields,
   proposal,
   editionProposal,
@@ -271,6 +272,7 @@ function Editor({
                 <p>
                   Compare &amp; edit fields. Only checked changes will be saved.
                 </p>
+                <CoverNotice p={candidate} />
                 <EditFields p={candidate} disabled={!!busy} change={show} />
               </>
             ) : (

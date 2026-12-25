@@ -31,6 +31,7 @@ def lookup(code):
         raise ValueError("Invalid ISBN")
     return {
         "fields": {"title": "Updated " + code, "publisher": "New press", "isbn": code},
+        "cover_status": "missing",
         "url": "https://example.org/" + code,
         "cover": "",
     }
@@ -109,7 +110,9 @@ def exercise(url, reader):
             expect(page.locator(".upload-panel")).to_contain_text("MB")
             with page.expect_event(
                 "requestfailed",
-                predicate=lambda req: req.method == "POST" and req.url == url + "/api/books",
+                predicate=lambda req: (
+                    req.method == "POST" and req.url == url + "/api/books"
+                ),
             ) as aborted:
                 page.get_by_text("Cancel upload", exact=True).click()
             assert aborted.value.failure == "net::ERR_ABORTED"
@@ -126,7 +129,9 @@ def exercise(url, reader):
                 "buffer": (store.ROOT / first["path"]).read_bytes(),
             }
         )
-        expect(page.get_by_text("1 processed", exact=True)).to_be_visible()
+        expect(
+            page.get_by_text("0 added · 1 duplicate skipped", exact=True)
+        ).to_be_visible()
         assert store.listing()["total"] == 4
         search = page.get_by_label("Search title, author, or ISBN")
         search.click()
@@ -157,6 +162,7 @@ def exercise(url, reader):
             ),
         ):
             page.get_by_text("Find ISBN", exact=True).click()
+            expect(page.get_by_text("Showing English editions only.")).to_be_visible()
             page.get_by_text("Use ISBN only").click()
             expect(page.get_by_label("ISBN for First", exact=True)).to_have_value(
                 "9780141439471"
@@ -169,6 +175,10 @@ def exercise(url, reader):
         page.get_by_label("Close", exact=True).click()
         page.locator(".volume").filter(has_text="First").first.click()
         page.get_by_text("Look up", exact=True).click()
+        missing_cover = page.get_by_text(
+            "No cover found on Open Library for this edition."
+        )
+        expect(missing_cover).to_contain_text("Your current cover will be kept.")
         expect(page.get_by_label("Title for First", exact=True)).to_have_value(
             "Updated 9780141439518"
         )
@@ -306,6 +316,7 @@ def exercise(url, reader):
         page.get_by_label("ISBN for Fourth").fill("1234")
         page.get_by_text("Look up selected").click()
         expect(page.get_by_text("Update 3 books")).to_be_enabled()
+        expect(missing_cover).to_have_count(3)
         assert store.get(ids["First"])["title"] == "First"
         page.get_by_text("Clear all").click()
         expect(page.get_by_text("Update 0 books")).to_be_disabled()
@@ -317,6 +328,7 @@ def exercise(url, reader):
         expect(page.get_by_role("dialog").get_by_role("status")).to_have_text(
             "2 saved · 1 failed · 1 skipped"
         )
+        assert store.get(ids["First"])["cover"] == first["cover"]
         page.get_by_text("Review failed books").click()
         expect(page.get_by_label("ISBN for Fourth")).to_have_value("1234")
         expect(page.locator(".batch-book input:checked")).to_have_count(1)
