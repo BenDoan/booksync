@@ -174,22 +174,32 @@ def has_english(tags):
     return any(tag == "en" or tag.startswith("en-") for tag in tags.split(", "))
 
 
+def cover_id(item):
+    return next((i for i in item.get("covers") or [] if type(i) is int and i > 0), None)
+
+
 def editions(work, page=1):
     if not re.fullmatch(r"OL[0-9]+W", work) or page < 1:
         raise ValueError("Invalid Open Library work or page")
-    # Read each edition record separately from the work-level search aggregates.
-    data = cached(
-        f"{BASE}/works/{work}/editions.json?limit=20&offset={(page - 1) * 20}"
-    )
-    if data is None:
-        return {"pending": True}
-    result = json.loads(data or b"{}")
-    options = []
-    for entry in result.get("entries", []):
-        key = entry.get("key", "").split("/")[-1]
-        tags = languages(entry)
-        if re.fullmatch(r"OL[0-9]+M", key) and has_english(tags):
-            options.append(
+    # Later batches can still outrank any edition without a listed cover.
+    # Stop once the requested page is full of covers and a next result is known.
+    end = page * 20
+    covered, other = [], []
+    offset = 0
+    while True:
+        data = cached(f"{BASE}/works/{work}/editions.json?limit=100&offset={offset}")
+        if data is None:
+            return {"pending": True}
+        result = json.loads(data or b"{}")
+        entries = result.get("entries", [])
+        for entry in entries:
+            key = entry.get("key", "").split("/")[-1]
+            tags = languages(entry)
+            if not re.fullmatch(r"OL[0-9]+M", key) or not has_english(tags):
+                continue
+            has_cover = cover_id(entry) is not None
+            bucket = covered if has_cover else other
+            bucket.append(
                 dict(
                     id=key,
                     title=entry.get("title", ""),
@@ -198,9 +208,16 @@ def editions(work, page=1):
                     date=publication_date(entry.get("publish_date")),
                     language=tags,
                     format=entry.get("physical_format", ""),
+                    has_cover=has_cover,
                 )
             )
-    return dict(editions=options, more=page * 20 < result.get("size", 0))
+        offset += len(entries)
+        if not entries or offset >= result.get("size", 0):
+            break
+        if len(covered) >= end and len(covered) + len(other) > end:
+            break
+    options = covered + other
+    return dict(editions=options[end - 20 : end], more=len(options) > end)
 
 
 def lookup(raw):
@@ -240,13 +257,13 @@ def lookup(raw):
         description=desc.get("value", "") if isinstance(desc, dict) else desc,
         language=languages(item),
     )
-    ids = [i for i in item.get("covers", []) if isinstance(i, int) and i > 0]
+    cid = cover_id(item)
     cover = (
-        f"{COVERS}/b/id/{ids[0]}-L.jpg?default=false"
-        if ids
+        f"{COVERS}/b/id/{cid}-L.jpg?default=false"
+        if cid
         else f"{COVERS}/b/isbn/{code}-L.jpg?default=false"
     )
-    if not ids and not code:
+    if not cid and not code:
         cover = ""
     try:
         pic = cached(cover) if cover else b""

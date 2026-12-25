@@ -100,11 +100,11 @@ class Storage(unittest.TestCase):
                     "publish_date": "March 7, 1995",
                 },
             ]
-            cache.return_value = json.dumps({"entries": entries, "size": 22})
-            result = metadata.editions("OL1W", 2)
+            cache.return_value = json.dumps({"entries": entries, "size": len(entries)})
+            result = metadata.editions("OL1W")
             self.assertTrue(
                 cache.call_args.args[0].endswith(
-                    "/works/OL1W/editions.json?limit=20&offset=20"
+                    "/works/OL1W/editions.json?limit=100&offset=0"
                 )
             )
             self.assertFalse(result["more"])
@@ -141,20 +141,53 @@ class Storage(unittest.TestCase):
         ]
         entries.append({"key": "/books/OL99M"})
         with patch.object(metadata, "cached") as cache:
-            cache.return_value = json.dumps({"entries": entries, "size": 42})
+            cache.return_value = json.dumps({"entries": entries, "size": len(entries)})
             result = metadata.editions("OL1W")
             self.assertEqual(
                 [e["language"] for e in result["editions"]],
                 ["en", "en", "en", "en-US", "en-GB", "en", "en-AU"],
             )
-            cache.return_value = json.dumps({"entries": entries[7:], "size": 42})
-            self.assertEqual(
-                metadata.editions("OL1W", 2), {"editions": [], "more": True}
+            cache.return_value = json.dumps(
+                {"entries": entries[7:], "size": len(entries[7:])}
             )
+            self.assertEqual(metadata.editions("OL1W"), {"editions": [], "more": False})
             cache.return_value = json.dumps({"language": "fr", "title": "Exemple"})
             self.assertEqual(
                 metadata.lookup("9780141439518")["fields"]["language"], "fr"
             )
+
+    def test_cover_priority_across_pages(self):
+        entries = [
+            {"key": f"/books/OL{i}M", "language": "en", "covers": [-1, 0]}
+            for i in range(102)
+        ]
+        entries[1]["covers"] = [23]
+        entries[100]["covers"] = [-1, 35]
+        entries[101].update(language="fr", covers=[54])
+        batches = [
+            json.dumps({"entries": part, "size": len(entries)})
+            for part in (entries[:100], entries[100:])
+        ]
+        with patch.object(metadata, "cached", side_effect=batches * 2) as cache:
+            first = metadata.editions("OL1W")
+            self.assertTrue(first["more"])
+            self.assertTrue(cache.call_args.args[0].endswith("offset=100"))
+            second = metadata.editions("OL1W", 2)
+            results = first["editions"] + second["editions"]
+            expected = [1, 100, 0, *range(2, 39)]
+            self.assertEqual([e["id"] for e in results], [f"OL{i}M" for i in expected])
+            self.assertEqual(
+                [e["has_cover"] for e in results], [True] * 2 + [False] * 38
+            )
+        for entry in entries[:20]:
+            entry["covers"] = [23]
+        with patch.object(
+            metadata,
+            "cached",
+            return_value=json.dumps({"entries": entries[:100], "size": 102}),
+        ) as cache:
+            self.assertTrue(metadata.editions("OL1W")["more"])
+            cache.assert_called_once()
 
     def test_cover_lookup_status(self):
         record = json.dumps({"title": "Island", "covers": [42]})
@@ -385,6 +418,38 @@ class Storage(unittest.TestCase):
         match = s.upload(fixture(body="new edition"), "another.epub")
         self.assertTrue(match["duplicate"])
         self.assertEqual(match["id"], id)
+
+    def test_duplicate_groups(self):
+        def add(title, code, body):
+            return s.ingest(
+                Book(fixture(title, body=body)).rewrite({"isbn": code}), "test"
+            )
+
+        a = add("Original", "9780141439518", "a")
+        b = add("Island", "9780141439518", "b")
+        c = add("ISLAND", "9780141439846", "c")
+        d = add("Elsewhere", "9780141439471", "d")
+        e = add("Elsewhere", "9780141439471", "e")
+        result = s.listing(scope="duplicates", grouped=True)
+        self.assertEqual(result["total"], 5)
+        groups = {
+            frozenset(b["id"] for b in g["books"]): g["reasons"]
+            for g in result["groups"]
+        }
+        self.assertEqual(
+            groups,
+            {
+                frozenset([a, b]): ["ISBN"],
+                frozenset([b, c]): ["title and author"],
+                frozenset([d, e]): ["ISBN", "title and author"],
+            },
+        )
+        filtered = s.listing("Original", "duplicates", grouped=True)
+        self.assertEqual(filtered["group_count"], 1)
+        self.assertEqual(
+            {book["id"] for book in filtered["groups"][0]["books"]}, {a, b}
+        )
+        self.assertEqual(s.listing("Original", "duplicates")["total"], 1)
 
     def test_balance_and_collisions(self):
         data = fixture()

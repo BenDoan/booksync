@@ -135,7 +135,7 @@ export function EditionPicker({
       </small>
       {open && (
         <>
-          <small>Showing English editions only.</small>
+          <small>English editions only · Covers first</small>
           <form
             className="row"
             onSubmit={(e) => {
@@ -207,6 +207,7 @@ export function EditionPicker({
                 </small>
                 <small>
                   {e.isbn ? "ISBN " + e.isbn : "No ISBN"} · {e.id}
+                  {e.has_cover && " · Cover listed"}
                 </small>
               </div>
               <div className="row">
@@ -222,10 +223,7 @@ export function EditionPicker({
             </div>
           ))}
           {options && !options.editions.length && (
-            <p>
-              No English editions found on this page.
-              {options.more && " Try More editions."}
-            </p>
+            <p>No English editions found for this work.</p>
           )}
           <div className="row">
             {page > 1 && (

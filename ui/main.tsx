@@ -130,7 +130,14 @@ function App() {
   const device = useData<Device>("device", version, 1200);
   const health = useData<Health>("health", version, 5000, true);
   const data = useData<Library>(
-    "books?" + new URLSearchParams({ q, scope, page: String(page), sort }),
+    "books?" +
+      new URLSearchParams({
+        q,
+        scope,
+        page: String(page),
+        sort,
+        grouped: String(scope === "duplicates"),
+      }),
     version + (health?.ready || 0),
   );
   const bulkButton = (
@@ -139,7 +146,10 @@ function App() {
       Bulk update
     </button>
   );
-  const pages = Math.ceil((data?.total || 0) / 48);
+  const pages =
+    data?.group_count !== undefined
+      ? Math.ceil(data.group_count / 12)
+      : Math.ceil((data?.total || 0) / 48);
   useEffect(() => {
     if (page && data && data.books.length === 0 && page >= pages)
       setPage(Math.max(0, pages - 1));
@@ -399,26 +409,82 @@ function App() {
                 ) : (
                   <p>No books match this filter.</p>
                 ))}
-              <div className={list ? "list" : "grid"}>
-                {data?.books.map((b) => (
-                  <button
-                    className="volume"
-                    key={b.id}
-                    onClick={() => open(b.id)}
-                  >
-                    <Cover b={b} />
-                    <div>
-                      <b>{b.title}</b>
-                      <small>{b.author}</small>
-                      {b.invalid && (
-                        <span className="warning">Invalid EPUB</span>
-                      )}
-                    </div>
-                    {list && <small>{b.isbn}</small>}
-                    {list && b.copy && <CheckCircle2 />}
-                  </button>
-                ))}
-              </div>
+              {data?.groups ? (
+                <>
+                  {!!data.group_count && (
+                    <p>
+                      {data.group_count}{" "}
+                      {data.group_count === 1 ? "match group" : "match groups"}{" "}
+                      · Open a book to review it. A book can appear in more than
+                      one group.
+                    </p>
+                  )}
+                  {data.groups.map(({ reasons, books }) => (
+                    <section
+                      className="duplicate-group"
+                      key={reasons.join() + books[0].id}
+                    >
+                      <div className="row">
+                        <strong>
+                          {reasons.length === 2
+                            ? "Same ISBN, title and author"
+                            : reasons[0] === "ISBN"
+                              ? "Same ISBN"
+                              : "Same title and author"}
+                        </strong>
+                        <span className="count">{books.length} books</span>
+                      </div>
+                      <div className={list ? "list" : "grid"}>
+                        {books.map((b) => (
+                          <button
+                            className="volume"
+                            key={b.id}
+                            onClick={() => open(b.id)}
+                          >
+                            <Cover b={b} />
+                            <div>
+                              <b>{b.title}</b>
+                              <small>{b.author}</small>
+                              <small>
+                                {[b.publisher, b.date]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </small>
+                              <small>
+                                {b.isbn ? "ISBN " + b.isbn : "No ISBN"}
+                              </small>
+                              <small className="duplicate-file">
+                                {b.path.split("/").pop()}
+                              </small>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  ))}
+                </>
+              ) : (
+                <div className={list ? "list" : "grid"}>
+                  {data?.books.map((b) => (
+                    <button
+                      className="volume"
+                      key={b.id}
+                      onClick={() => open(b.id)}
+                    >
+                      <Cover b={b} />
+                      <div>
+                        <b>{b.title}</b>
+                        <small>{b.author}</small>
+                        {b.invalid && (
+                          <span className="warning">Invalid EPUB</span>
+                        )}
+                      </div>
+                      {list && <small>{b.isbn}</small>}
+                      {list && b.copy && <CheckCircle2 />}
+                    </button>
+                  ))}
+                </div>
+              )}
               {pages > 1 && (
                 <footer>
                   <button

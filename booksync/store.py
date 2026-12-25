@@ -397,10 +397,59 @@ FILTERS = {
 }
 
 
-def listing(query="", scope="", page=0, sort="recent"):
+def duplicate_groups(c, where, args, order, page):
+    # Search selects groups, but never hides the other members of a match.
+    rows = c.execute(
+        f"""
+        select id,title,author,cover,invalid,isbn,isbn_ok,copy,path,publisher,date,
+               min(id) over (partition by title collate nocase, author collate nocase) as pair,
+               ({where}) as hit
+        from books where {FILTERS["duplicates"]} order by {order},id
+    """,
+        args,
+    )
+    buckets = {}
+    books = {}
+    hits = set()
+    for row in rows:
+        book = dict(row)
+        id = book["id"]
+        if book.pop("hit"):
+            hits.add(id)
+        pair = book.pop("pair")
+        books[id] = book
+        if book["isbn_ok"]:
+            buckets.setdefault(("ISBN", book["isbn"]), []).append(id)
+        buckets.setdefault(("title and author", pair), []).append(id)
+
+    # Combine reasons only when the membership is identical. An ISBN match
+    # between A/B and a title match between B/C do not imply a match for A/C.
+    groups = {}
+    matched = set()
+    for (reason, _), ids in buckets.items():
+        if len(ids) < 2 or hits.isdisjoint(ids):
+            continue
+        groups.setdefault(tuple(ids), []).append(reason)
+        matched.update(ids)
+    visible = []
+    for ids, reasons in list(groups.items())[page * 12 : (page + 1) * 12]:
+        members = [books[id] for id in ids]
+        for book in members:
+            book["date"] = NORMALIZERS["date"](book["date"])
+        visible.append(dict(reasons=reasons, books=members))
+    return dict(
+        total=len(matched),
+        group_count=len(groups),
+        groups=visible,
+        books=list({b["id"]: b for g in visible for b in g["books"]}.values()),
+    )
+
+
+def listing(query="", scope="", page=0, sort="recent", grouped=False):
     import re
 
-    where = FILTERS.get(scope, "1")
+    grouped = grouped and scope == "duplicates"
+    where = "1" if grouped else FILTERS.get(scope, "1")
     args = []
     words = re.findall(r"\w+", isbn(query) or query)[:12]
     if words:
@@ -410,6 +459,8 @@ def listing(query="", scope="", page=0, sort="recent"):
         sort, "added desc"
     )
     with db() as c:
+        if grouped:
+            return duplicate_groups(c, where, args, order, page)
         total = c.execute("select count(*) from books where " + where, args).fetchone()[
             0
         ]

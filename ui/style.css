@@ -1044,3 +1044,27 @@ button:active:not(:disabled),
     flex-shrink: 1;
   }
 }
+
+.duplicate-group {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px;
+  margin-bottom: 22px;
+  background: #fffef9;
+}
+.duplicate-group > .row {
+  margin-bottom: 16px;
+}
+.duplicate-group .volume b,
+.duplicate-group .volume small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.duplicate-group .duplicate-file {
+  margin-top: 6px;
+  font-size: 12px;
+}
+.duplicate-group .grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
+  align-items: start;
+}

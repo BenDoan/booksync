@@ -155,14 +155,22 @@ def exercise(url, reader):
                 "editions",
                 return_value={
                     "editions": [
-                        {"id": "OL12M", "isbn": "9780141439471", "title": "First"}
+                        {
+                            "id": "OL12M",
+                            "isbn": "9780141439471",
+                            "title": "First",
+                            "has_cover": True,
+                        }
                     ],
                     "more": False,
                 },
             ),
         ):
             page.get_by_text("Find ISBN", exact=True).click()
-            expect(page.get_by_text("Showing English editions only.")).to_be_visible()
+            expect(
+                page.get_by_text("English editions only · Covers first")
+            ).to_be_visible()
+            expect(page.get_by_text("Cover listed", exact=False)).to_be_visible()
             page.get_by_text("Use ISBN only").click()
             expect(page.get_by_label("ISBN for First", exact=True)).to_have_value(
                 "9780141439471"
@@ -187,6 +195,23 @@ def exercise(url, reader):
         ).to_be_checked()
         page.get_by_label("Close", exact=True).click()
         search.fill("")
+        extra = store.ingest(fixture("First", body="Alternate text"), "alternate")
+        page.get_by_text("Library health", exact=True).click()
+        page.get_by_text("Possible duplicates", exact=True).click()
+        group = page.locator(".duplicate-group")
+        expect(group.get_by_text("Same title and author", exact=True)).to_be_visible()
+        expect(group.locator(".volume")).to_have_count(2)
+        expect(group.get_by_text("First.epub", exact=True)).to_be_visible()
+        expect(
+            group.get_by_text("First-" + extra[:8] + ".epub", exact=True)
+        ).to_be_visible()
+        page.get_by_label("List view").click()
+        group.locator(".volume").filter(has_text=extra[:8]).click()
+        expect(page.get_by_label("title EPUB", exact=True)).to_have_value("First")
+        page.get_by_label("Close", exact=True).click()
+        page.get_by_label("Grid view").click()
+        page.get_by_label("Remove filter").click()
+        store.delete_book(extra, store.get(extra)["hash"])
         store.ingest(fixture("Disposable"), "test")
         search.fill("Disposable")
         page.locator(".volume").filter(has_text="Disposable").first.click()

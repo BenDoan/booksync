@@ -135,8 +135,14 @@ async def invalid(_, exc):
 
 
 @app.get("/api/books")
-def books(q: str = "", scope: str = "", page: int = 0, sort: str = "recent"):
-    return s.listing(q, scope, page, sort)
+def books(
+    q: str = "",
+    scope: str = "",
+    page: int = 0,
+    sort: str = "recent",
+    grouped: bool = False,
+):
+    return s.listing(q, scope, page, sort, grouped)
 
 
 @app.post("/api/books")
