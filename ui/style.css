@@ -434,7 +434,7 @@ main > .between:first-child {
 .list .blank small {
   display: none;
 }
-.list .volume > div:nth-child(2) {
+.list .volume > div:not(.cover) {
   flex: 1;
   min-width: 0;
 }
@@ -1112,5 +1112,42 @@ button:active:not(:disabled),
   }
   .storage-legend b {
     margin-left: auto;
+  }
+}
+
+.largest h2 {
+  font-size: 24px;
+}
+.largest ol {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+}
+.largest .volume > small {
+  width: 2ch;
+  text-align: right;
+}
+.largest .largest-title {
+  flex: 1;
+  min-width: 0;
+}
+.largest .volume > strong {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.largest li:last-child .volume {
+  border: 0;
+  padding-bottom: 0;
+}
+@media (max-width: 650px) {
+  .largest.panel {
+    padding: 16px;
+  }
+  .largest .volume {
+    gap: 9px;
+  }
+  .largest .cover {
+    width: 34px;
   }
 }

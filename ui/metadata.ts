@@ -12,6 +12,7 @@ export type Fields = Record<(typeof names)[number], string>;
 export type Detail = Volume &
   Fields & {
     chapters: number;
+    file_size: number | null;
     path: string;
     hash: string;
     history: {
