@@ -95,7 +95,8 @@ def exercise(url, reader):
                     {
                         "name": "cancel.epub",
                         "mimeType": "application/epub+zip",
-                        "buffer": fixture("Cancelled", large=True),
+                        # Keep the body larger than Chromium's upload buffers.
+                        "buffer": fixture("Cancelled", body="x" * (4 * 1024 * 1024)),
                     },
                     {
                         "name": "queued.epub",
@@ -105,8 +106,13 @@ def exercise(url, reader):
                 ]
             )
             expect(page.locator(".upload-panel")).to_contain_text("remaining")
-            expect(page.locator(".upload-panel")).to_contain_text("KB")
-            page.get_by_text("Cancel upload", exact=True).click()
+            expect(page.locator(".upload-panel")).to_contain_text("MB")
+            with page.expect_event(
+                "requestfailed",
+                predicate=lambda req: req.method == "POST" and req.url == url + "/api/books",
+            ) as aborted:
+                page.get_by_text("Cancel upload", exact=True).click()
+            assert aborted.value.failure == "net::ERR_ABORTED"
             expect(page.get_by_text("Upload stopped", exact=False)).to_be_visible()
         finally:
             throttle(-1)
