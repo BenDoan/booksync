@@ -258,7 +258,9 @@ class Book:
                 continue
             for element in doc.xpath("//script|//style|//head"):
                 element.drop_tree()
-            for node in doc.iter():
+            # Only elements have attributes. Comments and processing instructions
+            # can return None from get() even when a default is provided.
+            for node in doc.iter("*"):
                 if (
                     "pagebreak" in node.get("epub:type", "").split()
                     or "doc-pagebreak" in node.get("role", "").split()

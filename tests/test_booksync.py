@@ -446,6 +446,24 @@ class Storage(unittest.TestCase):
             Book(saved.rewrite({"language": "eng"})).fields["language"], "en"
         )
 
+    def test_pages_with_chapter_comments(self):
+        markup = "<!-- pagebreak --><?editor note?>"
+        markers = (
+            '<span epub:type="pagebreak"></span><span role="doc-pagebreak"></span>'
+        )
+        with TestClient(app) as api:
+            for body, pages, estimated in [
+                (markup + "word " * 500, 3, True),
+                (markup + markers, 2, False),
+            ]:
+                with self.subTest(estimated=estimated):
+                    book_id = s.ingest(fixture(body=body), "comments.epub")
+                    response = api.get(f"/api/books/{book_id}/pages")
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(
+                        response.json(), dict(pages=pages, estimated=estimated)
+                    )
+
     def test_pages_and_date(self):
         data = Book(fixture(body="word " * 500)).rewrite(
             {"date": "2025-01-02T23:00:00-07:00"}
