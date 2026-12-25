@@ -1163,3 +1163,35 @@ button:active:not(:disabled),
   margin: 14px 0;
   overflow-wrap: anywhere;
 }
+.library-book {
+  min-width: 0;
+  position: relative;
+}
+.grid .library-book .volume {
+  width: 100%;
+}
+.grid .library-book .delete-book {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: white;
+  box-shadow: 0 1px 5px #0002;
+}
+@media (hover: hover) and (pointer: fine) {
+  .grid .library-book:not(:hover):not(:focus-within) .delete-book {
+    opacity: 0;
+  }
+}
+.list .library-book {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.list .library-book .volume {
+  border-bottom: 0;
+}
+.delete-path {
+  overflow-wrap: anywhere;
+  font-family: monospace;
+}
