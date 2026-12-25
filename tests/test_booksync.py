@@ -19,7 +19,7 @@ from booksync import crossink, metadata, sync
 from booksync import store as s
 from booksync.app import app
 from booksync.epub import Book, isbn
-from booksync.normalize import language, publication_date
+from booksync.normalize import language, publication_date, suggested_title
 from tests.mock_reader import HOST, MockReader
 
 
@@ -445,6 +445,39 @@ class Storage(unittest.TestCase):
         self.assertEqual(
             Book(saved.rewrite({"language": "eng"})).fields["language"], "en"
         )
+
+    def test_title_capitalization(self):
+        for original, expected in [
+            ("A walk in the park", "A Walk in the Park"),
+            ("a tale of two cities", "A Tale of Two Cities"),
+            ("THE CAT IN THE HAT", "The Cat in the Hat"),
+            ("Don’t panic: a guide to NASA", "Don’t Panic: A Guide to NASA"),
+            ("The state-of-the-art iPhone", "The State-of-the-Art iPhone"),
+            ("The Rise of McDonald’s", None),
+            ("To Be or Not to Be", None),
+            ("1984", None),
+        ]:
+            with self.subTest(title=original):
+                self.assertEqual(suggested_title(original, "eng"), expected)
+        self.assertIsNone(suggested_title("Le petit prince", "fr"))
+        self.assertEqual(suggested_title("a walk", ""), "A Walk")
+        id = s.ingest(fixture("A walk in the park"), "test.epub")
+        s.ingest(fixture("The Lord of the Rings"), "proper.epub")
+        s.ingest(b"broken", "a bad file.epub")
+        self.assertEqual(s.health()["capitalization"], 1)
+        self.assertEqual(s.listing("park", "capitalization")["books"][0]["id"], id)
+        detail = s.detail(id)
+        self.assertEqual(detail["suggested_title"], "A Walk in the Park")
+        with TestClient(app) as api:
+            response = api.patch(
+                "/api/books/" + id,
+                json={
+                    "fields": {"title": detail["suggested_title"]},
+                    "hash": detail["hash"],
+                },
+            )
+            self.assertIsNone(response.raise_for_status().json()["suggested_title"])
+        self.assertEqual(s.health()["capitalization"], 0)
 
     def test_largest_books(self):
         records = []

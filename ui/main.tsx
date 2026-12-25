@@ -481,6 +481,13 @@ function App() {
                   </div>
                 </div>
               </div>
+              {scope === "capitalization" && !!data?.total && (
+                <p>
+                  Open a book to see its suggested title, or use Bulk update to
+                  review several at once. English title case may differ from an
+                  author’s preferred spelling.
+                </p>
+              )}
               {data &&
                 !data.total &&
                 (!scope && !q ? (

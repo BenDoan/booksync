@@ -13,6 +13,7 @@ export type Detail = Volume &
   Fields & {
     chapters: number;
     file_size: number | null;
+    suggested_title: string | null;
     path: string;
     hash: string;
     history: {

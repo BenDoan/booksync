@@ -103,3 +103,55 @@ def language(value):
 
 
 NORMALIZERS = {"date": publication_date, "language": language}
+
+
+_SMALL_WORDS = frozenset(
+    "a an the and as at but by for from in into nor of on or per to via vs with yet".split()
+)
+_TITLE_WORD = re.compile(r"\w+(?:['’]\w+)*")
+
+
+@lru_cache(maxsize=32768)
+def suggested_title(title, lang):
+    """Suggest English title case without modifying the stored title."""
+    if not title or len(title) > 1024:
+        return None
+    primary = language(lang).split(", ")[0].split("-")[0].lower()
+    if primary not in {"en", "und", "", "unknown"}:
+        return None
+    words = list(_TITLE_WORD.finditer(title))
+    all_caps = title.isupper() and (len(words) > 1 or len(title) > 4)
+    parts = []
+    end = 0
+    for index, match in enumerate(words):
+        gap = title[end : match.start()]
+        word = match.group()
+        lower = word.lower()
+        boundary = index in (0, len(words) - 1) or any(c in gap for c in ":?!—")
+        if not boundary and lower in _SMALL_WORDS:
+            word = lower
+        elif word.islower() or (
+            all_caps
+            and word
+            not in {
+                "USA",
+                "UK",
+                "US",
+                "NASA",
+                "CIA",
+                "FBI",
+                "AI",
+                "II",
+                "III",
+                "IV",
+                "VI",
+                "VII",
+                "VIII",
+                "IX",
+            }
+        ):
+            word = lower[:1].upper() + lower[1:]
+        parts.extend((gap, word))
+        end = match.end()
+    result = "".join(parts) + title[end:]
+    return result if result != title else None

@@ -68,6 +68,7 @@ export const labels: Record<string, string> = {
   invalid: "Invalid EPUBs",
   covers: "Missing covers",
   isbn: "Missing or invalid ISBNs",
+  capitalization: "Title capitalization",
   duplicates: "Possible duplicates",
   failed: "Failed jobs",
   ready: "Device-ready books",
