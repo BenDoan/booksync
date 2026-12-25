@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 import {
-  Detail,
   WorkResults,
   EditionResults,
   searchWorks,
@@ -11,7 +10,7 @@ import {
 } from "./metadata";
 
 type Props = {
-  book: Detail;
+  book: { title: string; author: string };
   results?: WorkResults;
   selected?: string;
   disabled: boolean;
@@ -38,6 +37,13 @@ export function EditionPicker({
   const [loading, setLoading] = useState("");
   const [retry, reload] = useState(0);
   const [open, expand] = useState(false);
+  // Use edits made in the book form before the first search.
+  useEffect(() => {
+    if (!open && !works) {
+      setTitle(book.title);
+      setAuthor(book.author === "Unknown" ? "" : book.author);
+    }
+  }, [book.title, book.author]);
   const [request] = useState(() => new AbortController());
   useEffect(() => () => request.abort(), [request]);
 
@@ -77,13 +83,20 @@ export function EditionPicker({
       setLoading("");
     }
   }
-  async function select(id: string) {
+  async function select(id: string, isbnOnly = false) {
     setError("");
     setLoading("Loading edition…");
     try {
       const match = await lookupMetadata(id, request.signal);
       if (!request.signal.aborted) {
-        choose(id, match);
+        if (isbnOnly && !match.fields.isbn)
+          throw Error("This edition has no usable ISBN.");
+        choose(
+          id,
+          isbnOnly
+            ? { ...match, fields: { isbn: match.fields.isbn }, cover: "" }
+            : match,
+        );
         expand(false);
       }
     } catch (e) {
@@ -97,14 +110,19 @@ export function EditionPicker({
     <div className="edition-picker">
       <button
         disabled={active}
-        onClick={() => expand(!open)}
+        onClick={() => {
+          if (!open && !works && title.trim()) search(1);
+          expand(!open);
+        }}
         aria-expanded={open}
       >
         {open
           ? "Hide editions"
           : selected
             ? "Change edition"
-            : "Choose edition"}
+            : results
+              ? "Choose edition"
+              : "Find ISBN"}
       </button>
       <small>
         {selected
@@ -188,12 +206,16 @@ export function EditionPicker({
                   {e.isbn ? "ISBN " + e.isbn : "No ISBN"} · {e.id}
                 </small>
               </div>
-              <button
-                disabled={active || e.id === selected}
-                onClick={() => select(e.id)}
-              >
-                {e.id === selected ? "Selected" : "Use edition"}
-              </button>
+              <div className="row">
+                {e.isbn && (
+                  <button disabled={active} onClick={() => select(e.id, true)}>
+                    Use ISBN only
+                  </button>
+                )}
+                <button disabled={active} onClick={() => select(e.id)}>
+                  Use edition
+                </button>
+              </div>
             </div>
           ))}
           {options && !options.editions.length && (

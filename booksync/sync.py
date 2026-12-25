@@ -14,7 +14,7 @@ from .epub import digest, safe
 
 state = {"phase": "Offline", "error": "", "file": "", "progress": 0}
 mutex = threading.Lock()
-scan_gate = threading.Lock()
+transfer_gate = threading.Lock()
 cancelled = threading.Event()
 
 
@@ -23,11 +23,38 @@ class ScanCancelled(Exception):
 
 
 def cancel_scan():
-    with scan_gate:
+    with transfer_gate:
         if state["phase"] != "Scanning":
             raise ValueError("No scan in progress")
         cancelled.set()
         state.update(phase="Cancelling")
+
+
+class UploadCancelled(Exception):
+    pass
+
+
+def cancel_upload():
+    with transfer_gate:
+        if state["phase"] not in ("Preparing", "Uploading"):
+            raise ValueError("No upload in progress")
+        key = s.setting("scan")["key"]
+        # Persist the stop before acknowledging it, including across server restarts.
+        with s.db() as c:
+            c.execute(
+                "delete from jobs where kind in (?,?) and status='queued'",
+                ("send:" + key, "update:" + key),
+            )
+        cancelled.set()
+        state.update(phase="Stopping")
+
+
+def upload_progress(started, n, total):
+    remaining = (time.monotonic() - started) * (total - n) / n if n else None
+    state.update(sent=n, progress=n / total, eta=remaining, last=time.time())
+    # Disconnect only before the last byte, on firmware with staged publication.
+    if n < total and state["can_abort"] and cancelled.is_set():
+        raise UploadCancelled()
 
 
 def check_scan():
@@ -75,7 +102,7 @@ def records(key):
 
 
 def scan(dev, identity):
-    with scan_gate:
+    with transfer_gate:
         cancelled.clear()
         state.update(
             phase="Scanning",
@@ -136,7 +163,7 @@ def scan(dev, identity):
             decision="sent" if managed else "",
             info="{}",
         )
-    with scan_gate:
+    with transfer_gate:
         check_scan()
         state.update(
             phase="Finalizing",
@@ -364,7 +391,19 @@ def run_session(command, host="", update="", stop=None):
             )
         )
     version = s.copy_version(identity)
-    state.update(total=len(jobs), done=0, progress=0, eta=None, unit="")
+    # CrossInk 2.1.0 removes WS_STAGE when the uploading socket closes.
+    # Unverified builds finish the current file before stopping.
+    staged = bool(re.fullmatch(r"v?2[.]1[.]0(?:-x[34](?:-pro)?)?", identity["version"]))
+    state.update(
+        total=len(jobs),
+        done=0,
+        progress=0,
+        eta=None,
+        unit="upload",
+        sent=0,
+        size=0,
+        can_abort=staged,
+    )
     for job, id in jobs:
         if stop and stop.is_set():
             return
@@ -372,7 +411,17 @@ def run_session(command, host="", update="", stop=None):
             if id in (outdated if job != kind else missing):
                 with s.lock:
                     book = s.get(id)
-                    state.update(file=book["title"], phase="Preparing", progress=0)
+                    with transfer_gate:
+                        if cancelled.is_set():
+                            break
+                        state.update(
+                            file=book["title"],
+                            phase="Preparing",
+                            progress=0,
+                            sent=0,
+                            size=0,
+                            eta=None,
+                        )
                     if (
                         not book["copy"]
                         or book["version"] != version
@@ -389,17 +438,27 @@ def run_session(command, host="", update="", stop=None):
                         dev.mkdir(parent or "/", name)
                         paths[directory] = None
                 sha = digest(data)
+                with transfer_gate:
+                    if cancelled.is_set():
+                        break
+                    state.update(phase="Uploading", size=len(data))
                 with s.db() as c:
                     c.execute(
                         "insert or replace into outgoing values(?,?,?,?,?,?)",
                         (key, path, sha, id, book["hash"], len(data)),
                     )
-                state.update(phase="Uploading")
-                dev.upload(
-                    path,
-                    data,
-                    lambda n, total: state.update(progress=n / total, last=time.time()),
-                )
+                started = time.monotonic()
+                try:
+                    dev.upload(
+                        path, data, lambda n, total: upload_progress(started, n, total)
+                    )
+                except UploadCancelled:
+                    with s.db() as c:
+                        c.execute(
+                            "delete from outgoing where device=? and path=?",
+                            (key, path),
+                        )
+                    break
                 remember(key, path, len(data), sha, id, book["hash"])
                 with s.db() as c:
                     c.execute(
@@ -416,6 +475,12 @@ def run_session(command, host="", update="", stop=None):
                     (str(exc) or type(exc).__name__, job, id),
                 )
             raise
+
+    with transfer_gate:
+        if cancelled.is_set():
+            state.update(phase="Cancelled", eta=None, error="", file="", progress=0)
+        else:
+            state.update(phase="Finalizing")
 
 
 def session(*args, **kwargs):

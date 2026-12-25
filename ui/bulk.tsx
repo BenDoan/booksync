@@ -4,6 +4,7 @@ import {
   type Proposal,
   proposal,
   editField,
+  editionProposal,
   apply,
   fieldNames,
   label,
@@ -473,31 +474,27 @@ export function BulkUpdate({
                   {error && <div className="warning">{error}</div>}
                   {step === "review" && p && (
                     <>
-                      {!busy &&
-                        (works ||
-                          error ||
-                          !p.source ||
-                          p.source.startsWith("OL")) && (
-                          <EditionPicker
-                            book={p.current}
-                            results={works}
-                            selected={
-                              p.source.startsWith("OL") ? p.source : undefined
-                            }
-                            disabled={busy}
-                            choose={(id, match) =>
-                              update(book.id, {
-                                proposal: proposal(
-                                  p.current,
-                                  id,
-                                  match,
-                                  p.edits,
-                                ),
-                                error: undefined,
-                              })
-                            }
-                          />
-                        )}
+                      {!busy && (
+                        <EditionPicker
+                          book={{ ...p.current, ...p.edits }}
+                          results={works}
+                          selected={
+                            p.source.startsWith("OL") ? p.source : undefined
+                          }
+                          disabled={busy}
+                          choose={(id, match) =>
+                            update(book.id, {
+                              proposal: editionProposal(
+                                p.current,
+                                id,
+                                match,
+                                p.edits,
+                              ),
+                              error: undefined,
+                            })
+                          }
+                        />
+                      )}
                       <Editor
                         key={p.source}
                         expanded={rows.length <= 3 || p.source.startsWith("OL")}

@@ -1,3 +1,4 @@
+import { UploadMeter } from "./upload";
 import { useState, useEffect } from "react";
 import {
   Tablet,
@@ -42,6 +43,7 @@ const feedback = {
   send: "Starting sync…",
   update: "Preparing update…",
   cancel: "Cancelling scan…",
+  "cancel-upload": "Stopping upload…",
   import: "Importing…",
   match: "Matching…",
   ignore: "Ignoring…",
@@ -84,9 +86,16 @@ export function Devices({
   const results = useData<Library>("books?q=" + encodeURIComponent(q));
   const scanning = d.phase === "Scanning" || d.phase === "Cancelling";
   const busy = d.busy || !!pending;
-  const online = d.phase === "Ready" && !busy;
+  const stopped = d.phase === "Cancelled" && d.unit === "upload";
+  const online = (d.phase === "Ready" || stopped) && !busy;
+  const transferring = ["Preparing", "Uploading", "Stopping"].includes(d.phase);
+  const finishFile = !!d.size && (!d.can_abort || d.sent === d.size);
   async function command(action: Command, payload: object = {}) {
-    if (pending || (d.busy && action !== "cancel")) return;
+    if (
+      pending ||
+      (d.busy && action !== "cancel" && action !== "cancel-upload")
+    )
+      return;
     setPending(action);
     setFailure("");
     try {
@@ -192,6 +201,43 @@ export function Devices({
               · {d.file}
             </small>
           </div>
+        ) : transferring ? (
+          <div className="scan-status">
+            <div className="between">
+              <strong role="status">
+                {d.phase === "Stopping"
+                  ? finishFile
+                    ? "Finishing current file…"
+                    : "Stopping…"
+                  : d.phase}{" "}
+                · {(d.done ?? 0) + 1} of {d.total}
+              </strong>
+              {(!finishFile || (d.done ?? 0) + 1 < (d.total ?? 0)) && (
+                <button
+                  disabled={!!pending || d.phase === "Stopping"}
+                  onClick={() => command("cancel-upload")}
+                >
+                  {finishFile ? "Stop after this file" : "Cancel upload"}
+                </button>
+              )}
+            </div>
+            <div>{d.file}</div>
+            {d.size ? (
+              <UploadMeter
+                size={d.size}
+                sent={d.sent ?? 0}
+                eta={d.eta}
+                finishing="Verifying file…"
+              />
+            ) : (
+              <progress aria-label="Preparing EPUB" />
+            )}
+          </div>
+        ) : stopped ? (
+          <p role="status">
+            Upload stopped · {d.done} of {d.total} completed. Sync missing books
+            to continue.
+          </p>
         ) : d.busy ? (
           <>
             <p>

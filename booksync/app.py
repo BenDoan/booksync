@@ -273,6 +273,7 @@ def device():
             "Finalizing",
             "Preparing",
             "Uploading",
+            "Stopping",
         ),
         "scan": snapshot or None,
     }
@@ -285,6 +286,9 @@ def preview():
 
 @app.post("/api/device/{action}")
 def action(action: str, payload: dict):
+    if action == "cancel-upload":
+        sync.cancel_upload()
+        return {}
     if action == "cancel":
         sync.cancel_scan()
         return {}

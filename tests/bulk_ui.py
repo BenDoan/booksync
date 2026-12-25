@@ -72,6 +72,56 @@ def exercise(url, reader):
         page.go_forward()
         page.get_by_label("Remove filter").click()
         expect(page).to_have_url(url + "/?tab=library")
+        # Slow the upload to exercise cancellation before FastAPI receives a complete EPUB.
+        session = page.context.new_cdp_session(page)
+        session.send("Network.enable")
+
+        def throttle(rate):
+            session.send(
+                "Network.emulateNetworkConditions",
+                dict(
+                    offline=False,
+                    latency=0,
+                    uploadThroughput=rate,
+                    downloadThroughput=-1,
+                ),
+            )
+
+        throttle(20000)
+        chooser = page.locator("input[type=file]")
+        try:
+            chooser.set_input_files(
+                [
+                    {
+                        "name": "cancel.epub",
+                        "mimeType": "application/epub+zip",
+                        "buffer": fixture("Cancelled", large=True),
+                    },
+                    {
+                        "name": "queued.epub",
+                        "mimeType": "application/epub+zip",
+                        "buffer": fixture("Queued"),
+                    },
+                ]
+            )
+            expect(page.locator(".upload-panel")).to_contain_text("remaining")
+            expect(page.locator(".upload-panel")).to_contain_text("KB")
+            page.get_by_text("Cancel upload", exact=True).click()
+            expect(page.get_by_text("Upload stopped", exact=False)).to_be_visible()
+        finally:
+            throttle(-1)
+            session.detach()
+        assert store.listing()["total"] == 4
+        first = store.get(ids["First"])
+        chooser.set_input_files(
+            {
+                "name": "retry.epub",
+                "mimeType": "application/epub+zip",
+                "buffer": (store.ROOT / first["path"]).read_bytes(),
+            }
+        )
+        expect(page.get_by_text("1 processed", exact=True)).to_be_visible()
+        assert store.listing()["total"] == 4
         search = page.get_by_label("Search title, author, or ISBN")
         search.click()
         assert (
@@ -80,6 +130,38 @@ def exercise(url, reader):
         search.fill("First")
         page.locator(".volume").filter(has_text="First").first.click()
         expect(page.get_by_text("≈ 1 page")).to_be_visible()
+        with (
+            patch.object(
+                metadata,
+                "search",
+                return_value={
+                    "works": [{"id": "OL1W", "title": "First", "author": "Zoë"}],
+                    "more": False,
+                },
+            ) as find,
+            patch.object(
+                metadata,
+                "editions",
+                return_value={
+                    "editions": [
+                        {"id": "OL12M", "isbn": "9780141439471", "title": "First"}
+                    ],
+                    "more": False,
+                },
+            ),
+        ):
+            page.get_by_text("Find ISBN", exact=True).click()
+            page.get_by_text("Use ISBN only").click()
+            expect(page.get_by_label("ISBN for First", exact=True)).to_have_value(
+                "9780141439471"
+            )
+            expect(page.get_by_label("Title for First", exact=True)).to_have_value(
+                "First"
+            )
+            find.assert_called_once_with("First", "Zoë", 1)
+            assert store.get(ids["First"])["isbn"] == "9780141439518"
+        page.get_by_label("Close", exact=True).click()
+        page.locator(".volume").filter(has_text="First").first.click()
         page.get_by_text("Look up", exact=True).click()
         expect(page.get_by_label("Title for First", exact=True)).to_have_value(
             "Updated 9780141439518"
@@ -126,11 +208,24 @@ def exercise(url, reader):
         page.get_by_text("Connect & scan").click()
         expect(page.get_by_role("heading", name="Xteink X3")).to_be_visible()
         expect(page.get_by_text("Missing · 4")).to_be_visible()
-        page.get_by_text("Sync missing books").click()
+        reader.pause = threading.Event()
+        try:
+            page.get_by_role("button", name="Sync missing books").click()
+            expect(page.get_by_text("Verifying file…", exact=False)).to_be_visible()
+            expect(page.get_by_label("Upload progress")).to_be_visible()
+            page.get_by_text("Stop after this file").click()
+            expect(
+                page.get_by_text("Finishing current file…", exact=False)
+            ).to_be_visible()
+        finally:
+            reader.pause.set()
+        expect(page.get_by_text("Upload stopped", exact=False)).to_be_visible()
+        assert len(reader.uploads) == 1
+        page.get_by_role("button", name="Sync missing books").click()
         expect(page.get_by_text("Up to date · 4")).to_be_visible(timeout=15000)
         assert len(reader.uploads) == 4
         assert not reader.downloads
-        expect(page.get_by_text("Sync missing books")).to_be_disabled()
+        expect(page.get_by_role("button", name="Sync missing books")).to_be_disabled()
         page.get_by_text("Device only · 1").click()
         expect(page).to_have_url(url + "/?tab=sync&group=device")
         page.reload()

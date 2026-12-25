@@ -1,3 +1,4 @@
+import { useLibraryUpload } from "./upload";
 import { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -121,7 +122,6 @@ function App() {
     [bulk, setBulk] = useState(false),
     [id, open] = useState(""),
     [msg, say] = useState(""),
-    [upload, status] = useState(""),
     [drag, drop] = useState(false),
     [menu, expand] = useState(false);
   const input = useRef<HTMLInputElement>(null),
@@ -207,41 +207,19 @@ function App() {
       retryPending(false);
     }
   }
-  async function add(files: FileList) {
-    let bad = 0,
-      ok = 0;
-    for (const f of Array.from(files)) {
-      status(
-        "Importing " + (ok + bad + 1) + " of " + files.length + " · " + f.name,
-      );
-      const form = new FormData();
-      form.append("file", f);
-      try {
-        const b = await api<VolumeResult>("books", form);
-        if (b.invalid) bad++;
-        else ok++;
-      } catch {
-        bad++;
-      }
-    }
-    status("");
+  const { upload, add } = useLibraryUpload(() => {
     refresh();
     change("Library");
-    notify(
-      ok +
-        " processed" +
-        (bad
-          ? " · " + bad + " unreadable or unsupported. Check library health."
-          : ""),
-    );
-  }
+  });
   const select = () => input.current?.click();
   const nav = [
     [tabs.library, LibraryBig],
     [tabs.health, HeartPulse],
     [tabs.sync, Tablet],
   ] as const;
-  const online = device?.phase === "Ready";
+  const online =
+    device?.phase === "Ready" ||
+    (device?.phase === "Cancelled" && device.unit === "upload");
   return (
     <div
       className="app"
@@ -535,13 +513,14 @@ function App() {
           Drop EPUBs to import
         </div>
       )}
-      {(upload || msg) && (
-        <div className="toast" role="status">
-          {upload || msg}
-        </div>
-      )}
+      {upload ||
+        (msg && (
+          <div className="toast" role="status">
+            {msg}
+          </div>
+        ))}
     </div>
   );
 }
-type VolumeResult = { invalid: string };
+
 createRoot(document.getElementById("root")!).render(<App />);

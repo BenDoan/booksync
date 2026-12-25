@@ -34,6 +34,9 @@ export type Device = {
   unit?: string;
   found?: number;
   eta?: number | null;
+  size?: number;
+  sent?: number;
+  can_abort?: boolean;
   error: string;
   done?: number;
   total?: number;

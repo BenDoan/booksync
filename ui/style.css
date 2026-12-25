@@ -1012,3 +1012,35 @@ button:active:not(:disabled),
     animation: spin 0.9s linear infinite;
   }
 }
+.upload-panel {
+  width: min(440px, 94vw);
+  pointer-events: auto;
+  overflow-wrap: anywhere;
+}
+.upload-panel .between {
+  margin-bottom: 8px;
+}
+.upload-panel progress {
+  display: block;
+  margin: 10px 0;
+  accent-color: #a9debe;
+}
+.upload-panel small {
+  color: white;
+}
+
+.upload-panel button {
+  color: var(--dark);
+}
+.edition-picker .line > .row {
+  margin-top: 0;
+  flex-shrink: 0;
+}
+@media (max-width: 720px) {
+  .edition-picker .line {
+    flex-wrap: wrap;
+  }
+  .edition-picker .line > .row {
+    flex-shrink: 1;
+  }
+}

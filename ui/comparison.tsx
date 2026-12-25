@@ -29,6 +29,18 @@ export function proposal(
   return { current, source, match, edits, changes, selected: changes };
 }
 
+// Choosing an edition explicitly replaces any typed ISBN, while keeping other edits.
+export function editionProposal(
+  current: Detail,
+  id: string,
+  match: Match,
+  edits: Partial<Fields>,
+) {
+  const keep = { ...edits };
+  if (match.fields.isbn) delete keep.isbn;
+  return proposal(current, id, match, keep);
+}
+
 export function editField(
   p: Proposal,
   key: keyof Fields,

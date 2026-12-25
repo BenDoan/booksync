@@ -122,7 +122,11 @@ class MockReader:
         buf = bytearray()
         last = 0
         while len(buf) < int(n):
-            buf.extend(ws.recv())
+            try:
+                buf.extend(ws.recv())
+            except ConnectionClosed:
+                # A staged upload disappears when the sender cancels.
+                return
             if self.drop == "mid":
                 ws.close()
                 return
