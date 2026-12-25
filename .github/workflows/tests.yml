@@ -30,4 +30,10 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m playwright install --with-deps --only-shell chromium
       - run: npm ci
-      - run: npm test
+      - name: Build and test
+        shell: bash
+        run: |
+          if ! npm test 2>&1 | tee "$RUNNER_TEMP/booksync-tests.log"; then
+            tail -40 "$RUNNER_TEMP/booksync-tests.log" | sed 's/^/::error::/'
+            exit 1
+          fi
