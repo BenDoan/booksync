@@ -10,7 +10,8 @@ from urllib.parse import urlencode, urljoin, urlsplit
 import httpx
 
 from . import store as s
-from .epub import image, isbn, publication_date
+from .epub import image, isbn
+from .normalize import language, publication_date
 
 BASE = "https://openlibrary.org"
 COVERS = "https://covers.openlibrary.org"
@@ -26,6 +27,8 @@ def cached(url, redirects=0):
             c.execute(
                 "insert or replace into requests values(?,'pending',null,0,0)", (url,)
             )
+            return None
+        if row["status"] == "pending":
             return None
         if row["status"] == "redirect":
             target = row["body"].decode()
@@ -119,7 +122,12 @@ def search(title, author="", page=1):
     params = {"title": title}
     if author and author.casefold() != "unknown":
         params["author"] = author
-    params.update(fields="key,title,author_name,edition_count", limit=10, page=page)
+    params.update(
+        language="eng",
+        fields="key,title,author_name,edition_count,language",
+        limit=10,
+        page=page,
+    )
     data = cached(f"{BASE}/search.json?{urlencode(params)}")
     if data is None:
         return {"pending": True}
@@ -127,7 +135,7 @@ def search(title, author="", page=1):
     works = []
     for work in result.get("docs", []):
         key = work.get("key", "").split("/")[-1]
-        if re.fullmatch(r"OL[0-9]+W", key):
+        if re.fullmatch(r"OL[0-9]+W", key) and has_english(languages(work)):
             works.append(
                 dict(
                     id=key,
@@ -149,11 +157,21 @@ def edition_isbn(item):
 
 
 def languages(item):
-    return ", ".join(
-        lang["key"].split("/")[-1]
-        for lang in item.get("languages") or []
-        if isinstance(lang, dict) and lang.get("key")
-    )
+    values = item.get("languages") or item.get("language") or []
+    if not isinstance(values, list):
+        values = [values]
+    tags = []
+    for value in values:
+        if isinstance(value, dict):
+            value = value.get("key") or value.get("name")
+        if isinstance(value, str):
+            tag = value.rstrip("/").split("/")[-1].strip()
+            tags.append(re.sub(r"^english(?=[_-])", "en", tag, flags=re.I))
+    return language(", ".join(tags))
+
+
+def has_english(tags):
+    return any(tag == "en" or tag.startswith("en-") for tag in tags.split(", "))
 
 
 def editions(work, page=1):
@@ -169,7 +187,8 @@ def editions(work, page=1):
     options = []
     for entry in result.get("entries", []):
         key = entry.get("key", "").split("/")[-1]
-        if re.fullmatch(r"OL[0-9]+M", key):
+        tags = languages(entry)
+        if re.fullmatch(r"OL[0-9]+M", key) and has_english(tags):
             options.append(
                 dict(
                     id=key,
@@ -177,7 +196,7 @@ def editions(work, page=1):
                     isbn=edition_isbn(entry),
                     publisher=", ".join(entry.get("publishers") or []),
                     date=publication_date(entry.get("publish_date")),
-                    language=languages(entry),
+                    language=tags,
                     format=entry.get("physical_format", ""),
                 )
             )
@@ -231,12 +250,15 @@ def lookup(raw):
         cover = ""
     try:
         pic = cached(cover) if cover else b""
+        cover_status = "available" if pic else "missing"
     except ValueError:
         pic = b""
+        cover_status = "failed"
     if pic is None:
         return {"pending": True}
     return dict(
         fields={k: v for k, v in fields.items() if v},
         url=url,
         cover=cover if pic else "",
+        cover_status=cover_status,
     )

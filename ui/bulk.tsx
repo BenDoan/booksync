@@ -1,4 +1,5 @@
 import {
+  CoverNotice,
   EditFields,
   type Field,
   type Proposal,
@@ -474,6 +475,7 @@ export function BulkUpdate({
                   {error && <div className="warning">{error}</div>}
                   {step === "review" && p && (
                     <>
+                      <CoverNotice p={p} />
                       {!busy && (
                         <EditionPicker
                           book={{ ...p.current, ...p.edits }}

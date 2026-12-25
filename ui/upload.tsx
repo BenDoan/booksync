@@ -55,6 +55,7 @@ export function useLibraryUpload(onComplete: () => void) {
     const ctl = new AbortController();
     stop.current = ctl;
     let ok = 0,
+      skipped = 0,
       bad = 0;
     try {
       for (const [i, file] of queue.entries()) {
@@ -68,10 +69,11 @@ export function useLibraryUpload(onComplete: () => void) {
         };
         setCurrent(base);
         try {
-          const valid = await sendFile(file, ctl.signal, (sent, eta) =>
+          const result = await sendFile(file, ctl.signal, (sent, eta) =>
             setCurrent({ ...base, sent, eta }),
           );
-          if (valid) ok++;
+          if (result === "duplicate") skipped++;
+          else if (result === "added") ok++;
           else bad++;
         } catch {
           if (ctl.signal.aborted) break;
@@ -85,7 +87,12 @@ export function useLibraryUpload(onComplete: () => void) {
       notify(
         (ctl.signal.aborted ? "Upload stopped · " : "") +
           ok +
-          " processed" +
+          " added" +
+          (skipped
+            ? " · " +
+              skipped +
+              (skipped === 1 ? " duplicate skipped" : " duplicates skipped")
+            : "") +
           (bad
             ? " · " + bad + " failed or unreadable. Check library health."
             : ""),
@@ -125,7 +132,7 @@ function sendFile(
   signal: AbortSignal,
   report: (sent: number, eta?: number) => void,
 ) {
-  return new Promise<boolean>((resolve, reject) => {
+  return new Promise<"added" | "duplicate" | "failed">((resolve, reject) => {
     const request = new XMLHttpRequest();
     request.open("POST", "/api/books");
     request.responseType = "json";
@@ -148,13 +155,18 @@ function sendFile(
     request.onloadend = committed;
     request.onabort = request.onerror = () =>
       reject(new Error("Upload interrupted"));
-    request.onload = () =>
-      resolve(
-        request.status >= 200 &&
-          request.status < 300 &&
-          !!request.response &&
-          !request.response.invalid,
-      );
+    request.onload = () => {
+      if (
+        request.status < 200 ||
+        request.status >= 300 ||
+        !request.response ||
+        request.response.invalid
+      ) {
+        resolve("failed");
+      } else {
+        resolve(request.response.duplicate ? "duplicate" : "added");
+      }
+    };
     const form = new FormData();
     form.append("file", file);
     request.send(form);

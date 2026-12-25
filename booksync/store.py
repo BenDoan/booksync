@@ -4,6 +4,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+import unicodedata
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -16,9 +17,10 @@ from .epub import (
     digest,
     image,
     isbn,
-    publication_date,
     safe,
 )
+
+from .normalize import NORMALIZERS
 
 ROOT = Path(os.getenv("BOOKSYNC_DATA", "data")).resolve()
 lock = threading.RLock()
@@ -33,6 +35,20 @@ def db():
             yield conn
     finally:
         conn.close()
+
+
+def title_author_key(title, author):
+    def fold(value):
+        return unicodedata.normalize("NFC", " ".join((value or "").split()).casefold())
+
+    title, author = fold(title), fold(author)
+    if title in ("", "untitled", "unknown") or author in (
+        "",
+        "unknown",
+        "unknown author",
+    ):
+        return None
+    return json.dumps([title, author], ensure_ascii=False)
 
 
 def init():
@@ -66,6 +82,16 @@ def init():
             row["name"] for row in c.execute("pragma table_info(outgoing)")
         }:
             c.execute("alter table outgoing add column size integer")
+        if "title_author" not in {
+            row["name"] for row in c.execute("pragma table_info(books)")
+        }:
+            c.execute("begin")
+            c.execute("alter table books add column title_author text")
+            c.create_function("title_author_key", 2, title_author_key)
+            c.execute(
+                "update books set title_author=title_author_key(title,author) where invalid=''"
+            )
+        c.execute("create index if not exists by_title_author on books(title_author)")
         activate_copies(c, copy_version())
 
 
@@ -125,13 +151,15 @@ def get(id):
         row = c.execute("select * from books where id=?", (id,)).fetchone()
         if not row:
             raise ValueError("Book not found")
-        return dict(row)
+        book = dict(row)
+        for key, normalize in NORMALIZERS.items():
+            book[key] = normalize(book[key])
+        return book
 
 
 def detail(id):
     book = get(id)
     del book["sample"]
-    book["date"] = publication_date(book["date"])
     with db() as c:
         book["history"] = [
             dict(r)
@@ -140,9 +168,9 @@ def detail(id):
             )
         ]
     for entry in book["history"]:
-        if entry["field"] == "date":
+        if normalize := NORMALIZERS.get(entry["field"]):
             for k in ("value", "previous"):
-                entry[k] = publication_date(entry[k])
+                entry[k] = normalize(entry[k])
     return book
 
 
@@ -222,6 +250,15 @@ def enqueue(c, kind, ref):
 
 
 def ingest(data, filename, old=None, sources=None):
+    return _ingest(data, filename, old, sources, match_metadata=False)[0]
+
+
+def upload(data, filename):
+    id, duplicate = _ingest(data, filename, None, None, match_metadata=True)
+    return {**detail(id), "duplicate": duplicate}
+
+
+def _ingest(data, filename, old, sources, *, match_metadata):
     sha = digest(data)
     id = old["id"] if old else uuid.uuid4().hex
     with lock, db() as c:
@@ -232,7 +269,7 @@ def ingest(data, filename, old=None, sources=None):
         if found and found[0] != id:
             if old:
                 raise ValueError("That file already belongs to another book")
-            return found[0]
+            return found[0], True
         error = cover = ""
         chapters = 0
         try:
@@ -242,19 +279,27 @@ def ingest(data, filename, old=None, sources=None):
             fields = b.fields
             chapters = len(b.spine)
             pic = b.cover()
-            if pic:
-                try:
-                    thumb = image(pic, (420, 630))
-                except (OSError, ValueError):
-                    pass  # An unsupported cover need not disqualify an otherwise readable book.
-                else:
-                    cover = digest(pic)
-                    atomic(ROOT / "covers" / cover, thumb)
         except Exception as exc:
             if old:
                 raise ValueError("Could not validate updated EPUB") from exc
             error = str(exc) or "Unreadable EPUB"
             fields = dict.fromkeys(FIELDS, "")
+        key = title_author_key(fields["title"], fields["author"])
+        if match_metadata and key:
+            match = c.execute(
+                "select id from books where title_author=? and invalid='' order by added,id limit 1",
+                (key,),
+            ).fetchone()
+            if match:
+                return match["id"], True
+        if not error and pic:
+            try:
+                thumb = image(pic, (420, 630))
+            except (OSError, ValueError):
+                pass  # An unsupported cover need not disqualify an otherwise readable book.
+            else:
+                cover = digest(pic)
+                atomic(ROOT / "covers" / cover, thumb)
         fields["title"] = fields["title"] or Path(filename).stem or "Untitled"
         fields["author"] = fields["author"] or "Unknown"
         title = safe(fields["title"])
@@ -290,8 +335,8 @@ def ingest(data, filename, old=None, sources=None):
             ),
         )
         c.execute(
-            """insert or replace into books(id,title,author,isbn,publisher,language,date,description,path,hash,added,chapters,cover,sample,invalid,isbn_ok)
-        values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            """insert or replace into books(id,title,author,isbn,publisher,language,date,description,path,hash,added,chapters,cover,sample,invalid,isbn_ok,title_author)
+        values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 id,
                 *[fields[k] for k in FIELDS],
@@ -303,6 +348,7 @@ def ingest(data, filename, old=None, sources=None):
                 "",
                 error,
                 bool(isbn(fields["isbn"])),
+                key,
             ),
         )
         if not error:
@@ -311,7 +357,7 @@ def ingest(data, filename, old=None, sources=None):
         c.commit()
         if old and old["path"] != str(path):
             (ROOT / old["path"]).unlink(missing_ok=True)
-    return id
+    return id, False
 
 
 def copy_path(book, version=None):

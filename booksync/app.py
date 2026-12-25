@@ -13,7 +13,8 @@ from fastapi.staticfiles import StaticFiles
 
 from . import metadata, sync
 from . import store as s
-from .epub import FIELDS, LIMIT, Book, isbn, mime, publication_date
+from .epub import FIELDS, LIMIT, Book, isbn, mime
+from .normalize import NORMALIZERS
 
 log = logging.getLogger("booksync")
 
@@ -146,7 +147,7 @@ def upload(file: UploadFile):
         or (file.size or 0) > LIMIT
     ):
         raise ValueError("Choose an EPUB up to 256 MiB")
-    return s.detail(s.ingest(file.file.read(LIMIT + 1), file.filename))
+    return s.upload(file.file.read(LIMIT + 1), file.filename)
 
 
 @app.get("/api/books/{id}")
@@ -231,8 +232,9 @@ def edit(id: str, payload: dict):
             for k, v in payload.get("fields", {}).items()
             if k in FIELDS and isinstance(v, str) and b[k] != v
         }
-        if "date" in changes:
-            changes["date"] = publication_date(changes["date"])
+        for key, normalize in NORMALIZERS.items():
+            if key in changes:
+                changes[key] = normalize(changes[key])
         if changes.get("isbn"):
             changes["isbn"] = isbn(changes["isbn"])
             if not changes["isbn"]:

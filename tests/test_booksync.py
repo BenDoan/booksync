@@ -19,6 +19,7 @@ from booksync import crossink, metadata, sync
 from booksync import store as s
 from booksync.app import app
 from booksync.epub import Book, isbn
+from booksync.normalize import language, publication_date
 from tests.mock_reader import HOST, MockReader
 
 
@@ -66,6 +67,7 @@ class Storage(unittest.TestCase):
             self.assertEqual(metadata.search("A & B", "J. Doe"), {"pending": True})
             url = cache.call_args.args[0]
             self.assertIn("title=A+%26+B&author=J.+Doe", url)
+            self.assertIn("language=eng", url)
             cache.return_value = json.dumps(
                 {
                     "numFound": 11,
@@ -75,20 +77,27 @@ class Storage(unittest.TestCase):
                             "title": "A & B",
                             "author_name": ["J. Doe"],
                             "edition_count": 2,
-                        }
+                            "language": ["fre", "eng"],
+                        },
+                        {"key": "/works/OL2W", "language": ["spa"]},
                     ],
                 }
             )
             result = metadata.search("A & B", "Unknown")
             self.assertNotIn("author=", cache.call_args.args[0])
             self.assertTrue(result["more"])
-            self.assertEqual(result["works"][0]["id"], "OL1W")
+            self.assertEqual([w["id"] for w in result["works"]], ["OL1W"])
             entries = [
-                {"key": "/books/OL2M", "title": "Older edition"},
+                {
+                    "key": "/books/OL2M",
+                    "title": "Older edition",
+                    "languages": ["English"],
+                },
                 {
                     "key": "/books/OL3M",
                     "isbn_10": ["0-306-40615-2"],
                     "languages": [{"key": "/languages/eng"}],
+                    "publish_date": "March 7, 1995",
                 },
             ]
             cache.return_value = json.dumps({"entries": entries, "size": 22})
@@ -102,13 +111,62 @@ class Storage(unittest.TestCase):
             self.assertEqual(
                 [e["isbn"] for e in result["editions"]], ["", "9780306406157"]
             )
-            self.assertEqual(result["editions"][1]["language"], "eng")
+            self.assertEqual(result["editions"][1]["language"], "en")
+            self.assertEqual(result["editions"][1]["date"], "1995-03-07")
             cache.return_value = json.dumps(entries[0])
             match = metadata.lookup("OL2M")
-            self.assertEqual(match["fields"], {"title": "Older edition"})
+            self.assertEqual(
+                match["fields"], {"title": "Older edition", "language": "en"}
+            )
             self.assertTrue(match["url"].endswith("/books/OL2M.json"))
             with self.assertRaises(ValueError):
                 metadata.editions("OL2M")
+
+    def test_english_editions(self):
+        variants = [
+            {"key": "/languages/eng"},
+            "en",
+            "ENGLISH",
+            "EN_us",
+            "eng-GB",
+            {"name": "English"},
+            "English-AU",
+            "fr",
+            "enm",
+            "unknown",
+            "",
+        ]
+        entries = [
+            {"key": f"/books/OL{i}M", "languages": [v]} for i, v in enumerate(variants)
+        ]
+        entries.append({"key": "/books/OL99M"})
+        with patch.object(metadata, "cached") as cache:
+            cache.return_value = json.dumps({"entries": entries, "size": 42})
+            result = metadata.editions("OL1W")
+            self.assertEqual(
+                [e["language"] for e in result["editions"]],
+                ["en", "en", "en", "en-US", "en-GB", "en", "en-AU"],
+            )
+            cache.return_value = json.dumps({"entries": entries[7:], "size": 42})
+            self.assertEqual(
+                metadata.editions("OL1W", 2), {"editions": [], "more": True}
+            )
+            cache.return_value = json.dumps({"language": "fr", "title": "Exemple"})
+            self.assertEqual(
+                metadata.lookup("9780141439518")["fields"]["language"], "fr"
+            )
+
+    def test_cover_lookup_status(self):
+        record = json.dumps({"title": "Island", "covers": [42]})
+        for response, status in [
+            (b"", "missing"),
+            (ValueError("Offline"), "failed"),
+            (b"image", "available"),
+        ]:
+            with patch.object(metadata, "cached", side_effect=[record, response]):
+                match = metadata.lookup("OL2M")
+                self.assertEqual(match["cover_status"], status)
+                self.assertEqual(bool(match["cover"]), status == "available")
 
     def test_public_origin_behind_proxy(self):
         origin = "https://demo.example.org"
@@ -173,6 +231,51 @@ class Storage(unittest.TestCase):
                 403,
             )
 
+    def test_publication_metadata(self):
+        for value, expected in [
+            ("2020-02-29T23:00:00-07:00", "2020-02-29"),
+            ("Feb. 29th, 2020", "2020-02-29"),
+            ("7 September 1985", "1985-09-07"),
+            ("Sept. 1985", "1985-09"),
+            ("2024/3/1", "2024-03-01"),
+            ("1985", "1985"),
+            ("February 29, 2021", "February 29, 2021"),
+            ("03/04/2000", "03/04/2000"),
+        ]:
+            self.assertEqual(publication_date(value), expected)
+        self.assertEqual(
+            language("EN, eng; English, fre, ger, zh_Hant_tw, pt-br"),
+            "en, fr, de, zh-Hant-TW, pt-BR",
+        )
+        self.assertEqual(language("Unlisted"), "Unlisted")
+        data = fixture()
+        # Simulate a library indexed before normalization.
+        id = s.ingest(data, "book")
+        with s.db() as c:
+            c.execute("update books set date='May 2005', language='eng'")
+            c.execute("update history set value='eng' where field='language'")
+        info = s.detail(id)
+        self.assertEqual(info["date"], "2005-05")
+        self.assertEqual(info["language"], "en")
+        self.assertEqual(
+            next(e["value"] for e in info["history"] if e["field"] == "language"), "en"
+        )
+        with TestClient(app) as api:
+            info = api.patch(
+                "/api/books/" + id,
+                json={
+                    "hash": info["hash"],
+                    "fields": {"date": "May 6, 2006", "language": "French, en_us, fra"},
+                },
+            ).json()
+        self.assertEqual(info["language"], "fr, en-US")
+        saved = Book((s.ROOT / info["path"]).read_bytes())
+        self.assertEqual([n.text for n in saved.nodes["language"]], ["fr", "en-US"])
+        self.assertEqual(saved.nodes["date"][0].text, "2006-05-06")
+        self.assertEqual(
+            Book(saved.rewrite({"language": "eng"})).fields["language"], "en"
+        )
+
     def test_pages_and_date(self):
         data = Book(fixture(body="word " * 500)).rewrite(
             {"date": "2025-01-02T23:00:00-07:00"}
@@ -235,6 +338,53 @@ class Storage(unittest.TestCase):
                 )
             s.delete_book(other, s.get(other)["hash"])
             self.assertFalse(cover.exists())
+
+    def test_upload_title_author_duplicates(self):
+        original = fixture("The Island", "Zoë")
+        with TestClient(app) as api:
+
+            def upload(data):
+                return (
+                    api.post("/api/books", files={"file": ("upload.epub", data)})
+                    .raise_for_status()
+                    .json()
+                )
+
+            first = upload(original)
+            self.assertFalse(first["duplicate"])
+            for data in (
+                original,
+                fixture("THE  island", "ZOE\u0308", body="Different text"),
+            ):
+                match = upload(data)
+                self.assertTrue(match["duplicate"])
+                self.assertEqual(match["id"], first["id"])
+            self.assertEqual(s.listing()["total"], 1)
+            self.assertEqual((s.ROOT / first["path"]).read_bytes(), original)
+            self.assertFalse(
+                upload(fixture("The Island", "Another Author"))["duplicate"]
+            )
+            self.assertFalse(upload(fixture("Another title", "Zoë"))["duplicate"])
+            for body in ("one", "two"):
+                self.assertFalse(
+                    upload(fixture("The Island", "", body=body))["duplicate"]
+                )
+            api.patch(
+                "/api/books/" + first["id"],
+                json={"hash": first["hash"], "fields": {"title": "Renamed"}},
+            ).raise_for_status()
+            self.assertTrue(upload(fixture("Renamed"))["duplicate"])
+            self.assertFalse(upload(original)["duplicate"])
+
+    def test_upload_existing_library(self):
+        id = s.ingest(fixture(), "book")
+        with s.db() as c:
+            c.execute("drop index by_title_author")
+            c.execute("alter table books drop column title_author")
+        s.init()
+        match = s.upload(fixture(body="new edition"), "another.epub")
+        self.assertTrue(match["duplicate"])
+        self.assertEqual(match["id"], id)
 
     def test_balance_and_collisions(self):
         data = fixture()
@@ -327,6 +477,7 @@ class Storage(unittest.TestCase):
         ):
             metadata.tick()
         self.assertGreater(s.setting("next_request"), time.time() + 58)
+        self.assertEqual(metadata.lookup("9780441172719"), {"pending": True})
 
 
 class ReaderTests(unittest.TestCase):

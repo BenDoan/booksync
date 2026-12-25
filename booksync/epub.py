@@ -12,6 +12,8 @@ from lxml import etree as ET
 from lxml import html
 from PIL import Image, ImageOps
 
+from .normalize import NORMALIZERS
+
 DC = "{http://purl.org/dc/elements/1.1/}"
 FIELDS = ("title", "author", "isbn", "publisher", "language", "date", "description")
 VERSION = "balanced-1"
@@ -22,15 +24,6 @@ LIMIT = 256 * 1024 * 1024
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
-
-
-def publication_date(value):
-    # Preserve the publisher's calendar day, even across UTC offsets.
-    return re.sub(
-        r"^(\d{4}-\d\d-\d\d)(?:[Tt ]\d\d:\d\d.*|Z|[+-]\d\d:?\d\d)$",
-        r"\1",
-        (value or "").strip(),
-    )
 
 
 def isbn(value):
@@ -128,9 +121,11 @@ class Book:
                     if isbn(text(n)) or "isbn" in (text(n) + str(n.attrib)).lower()
                 ]
             self.nodes[key] = nodes
-            value = ", ".join(map(text, nodes if key == "author" else nodes[:1]))
-            if key == "date":
-                value = publication_date(value)
+            value = ", ".join(
+                map(text, nodes if key in ("author", "language") else nodes[:1])
+            )
+            if key in NORMALIZERS:
+                value = NORMALIZERS[key](value)
             self.fields[key] = (isbn(value) or value) if key == "isbn" else value
         legacy = self.meta.find("{*}meta[@name='cover']")
         cid = legacy.get("content") if legacy is not None else "cover"
@@ -276,7 +271,24 @@ class Book:
         replacements = {}
         if changes or cover:
             ns = ET.QName(self.opf).namespace
-            for key, value in (changes or {}).items():
+            updates = dict(changes or {})
+            for key, normalize in NORMALIZERS.items():
+                if key in updates or self.nodes[key]:
+                    updates[key] = normalize(updates.get(key, self.fields[key]))
+            for key, value in updates.items():
+                if key == "language":
+                    tags = value.split(", ") if value else []
+                    nodes = self.nodes[key]
+                    for node, tag in zip(nodes, tags):
+                        node.text = tag
+                    for node in nodes[len(tags) :]:
+                        self.meta.remove(node)
+                    for tag in tags[len(nodes) :]:
+                        ET.SubElement(self.meta, DC + key).text = tag
+                    continue
+                if key == "date" and self.nodes[key]:
+                    self.nodes[key][0].text = value
+                    continue
                 if value == self.fields[key]:
                     continue
                 nodes = self.nodes[key]
