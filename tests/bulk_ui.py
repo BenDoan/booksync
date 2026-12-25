@@ -56,7 +56,22 @@ def exercise(url, reader):
         )
         page = browser.new_page()
         page.set_default_timeout(5000)
-        page.goto(url)
+        page.goto(url + "?tab=unknown")
+        expect(page.get_by_role("heading", name="Library", exact=True)).to_be_visible()
+        page.get_by_text("Library health", exact=True).click()
+        expect(page).to_have_url(url + "/?tab=health")
+        page.reload()
+        page.get_by_text("Missing or invalid ISBNs").click()
+        expect(page).to_have_url(url + "/?tab=library&scope=isbn")
+        page.reload()
+        expect(
+            page.get_by_role("heading", name="Missing or invalid ISBNs")
+        ).to_be_visible()
+        page.go_back()
+        expect(page.get_by_role("heading", name="Library health")).to_be_visible()
+        page.go_forward()
+        page.get_by_label("Remove filter").click()
+        expect(page).to_have_url(url + "/?tab=library")
         search = page.get_by_label("Search title, author, or ISBN")
         search.click()
         assert (
@@ -95,6 +110,8 @@ def exercise(url, reader):
             return original(dev, path)
 
         reader.files["/Inbox"] = None
+        first = store.get(ids["First"])
+        reader.files["/Inbox/Example.epub"] = (store.ROOT / first["path"]).read_bytes()
         with patch.object(crossink.CrossInk, "files", slow_folder):
             try:
                 page.get_by_text("Connect & scan").click()
@@ -114,6 +131,46 @@ def exercise(url, reader):
         assert len(reader.uploads) == 4
         assert not reader.downloads
         expect(page.get_by_text("Sync missing books")).to_be_disabled()
+        page.get_by_text("Device only · 1").click()
+        expect(page).to_have_url(url + "/?tab=sync&group=device")
+        page.reload()
+        expect(page.get_by_text("Device only · 1")).to_have_attribute(
+            "aria-pressed", "true"
+        )
+        page.go_back()
+        expect(page.get_by_text("Missing · 0")).to_have_attribute(
+            "aria-pressed", "true"
+        )
+        page.go_forward()
+        page.get_by_text("Review", exact=True).click()
+        dialog = page.get_by_role("dialog")
+        with patch.object(
+            crossink.CrossInk, "download", side_effect=ValueError("Reader unavailable")
+        ):
+            dialog.get_by_text("Import to library").click()
+            expect(dialog.get_by_role("alert")).to_contain_text("Reader unavailable")
+        original_download = crossink.CrossInk.download
+        release.clear()
+
+        def slow_download(dev, path, size):
+            release.wait(10)
+            return original_download(dev, path, size)
+
+        with patch.object(crossink.CrossInk, "download", slow_download):
+            try:
+                dialog.get_by_text("Import to library").click()
+                expect(dialog.get_by_role("status")).to_contain_text(
+                    "Importing… Example.epub"
+                )
+                expect(dialog.get_by_role("button", name="Importing…")).to_be_disabled()
+                expect(dialog.get_by_text("Ignore")).to_be_disabled()
+                expect(dialog.get_by_label("Close", exact=True)).to_be_disabled()
+            finally:
+                release.set()
+            expect(dialog).to_have_count(0)
+            expect(page.get_by_text("Book imported into library")).to_be_visible()
+            expect(page.get_by_text("Device only · 0")).to_be_visible()
+            assert reader.downloads == ["/Inbox/Example.epub"]
         page.get_by_text("Library health", exact=True).click()
         page.get_by_text("Bulk update").click()
         page.get_by_text("Select ISBNs on page").click()

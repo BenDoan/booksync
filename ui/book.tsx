@@ -9,7 +9,7 @@ import {
   Check,
   Trash2,
 } from "lucide-react";
-import { api, Cover, Modal, notify, useData, when } from "./common";
+import { api, Cover, Loading, Modal, notify, useData, when } from "./common";
 
 import { names, lookupMetadata, type Detail, type Fields } from "./metadata";
 import { apply, EditFields, proposal, type Proposal } from "./comparison";
@@ -41,6 +41,7 @@ function Reader({ b, close }: { b: Detail; close: () => void }) {
         <BookOpen />
         {b.title}
       </header>
+      {!data && <Loading failed={data === null}>Loading chapter…</Loading>}
       <iframe
         title="Book chapter"
         sandbox=""
@@ -95,7 +96,13 @@ export function BookModal({
   refresh: () => void;
 }) {
   const b = useData<Detail>("books/" + id);
-  return b ? <Editor b={b} close={close} refresh={refresh} /> : null;
+  return b ? (
+    <Editor b={b} close={close} refresh={refresh} />
+  ) : (
+    <Modal close={close}>
+      <Loading failed={b === null}>Opening book…</Loading>
+    </Modal>
+  );
 }
 function Editor({
   b,
@@ -196,7 +203,11 @@ function Editor({
                 Read book
               </button>
             )}
-            <a className="btn" href={"/api/books/" + b.id + "/file"}>
+            <a
+              className="btn"
+              href={"/api/books/" + b.id + "/file"}
+              onClick={() => notify("Starting EPUB download…")}
+            >
               <Download />
               EPUB
             </a>
@@ -230,7 +241,7 @@ function Editor({
             />
             <button type="button" disabled={!code || !!busy} onClick={find}>
               <Search />
-              {busy || "Look up"}
+              {busy === "Looking up…" ? busy : "Look up"}
             </button>
           </div>
           {candidate ? (
@@ -288,7 +299,7 @@ function Editor({
               className="primary"
             >
               <Check />
-              Save changes
+              {busy === "Saving…" ? busy : "Save changes"}
             </button>
           </footer>
         </form>

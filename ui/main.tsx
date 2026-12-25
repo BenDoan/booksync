@@ -25,6 +25,7 @@ import "@fontsource/newsreader/500.css";
 import "./style.css";
 import {
   readerName,
+  Loading,
   Cover,
   Device,
   Library,
@@ -33,7 +34,7 @@ import {
   labels,
   notify,
 } from "./common";
-import { Devices } from "./device";
+import { Devices, groupNames, type Group } from "./device";
 import { BulkUpdate } from "./bulk";
 import { BookModal } from "./book";
 
@@ -86,10 +87,33 @@ function Illustration() {
     </svg>
   );
 }
+const tabs = {
+  library: "Library",
+  health: "Library health",
+  sync: "Reader sync",
+} as const;
+type View = (typeof tabs)[keyof typeof tabs];
+function readRoute() {
+  const params = new URLSearchParams(location.search);
+  const key = params.get("tab") || "library";
+  const view = Object.hasOwn(tabs, key)
+    ? tabs[key as keyof typeof tabs]
+    : tabs.library;
+  const group = params.get("group") || "missing";
+  const scope = params.get("scope") || "";
+  return {
+    view,
+    group:
+      view === tabs.sync && Object.hasOwn(groupNames, group)
+        ? (group as Group)
+        : ("missing" as Group),
+    scope: view === tabs.library && Object.hasOwn(labels, scope) ? scope : "",
+  };
+}
 function App() {
-  const [view, go] = useState("Library"),
-    [scope, filter] = useState(""),
-    [q, search] = useState(""),
+  const [{ view, scope, group }, navigate] = useState(readRoute);
+  const [retrying, retryPending] = useState(false);
+  const [q, search] = useState(""),
     [sort, order] = useState("recent"),
     [page, setPage] = useState(0),
     [list, toggle] = useState(false);
@@ -120,9 +144,23 @@ function App() {
     if (page && data && data.books.length === 0 && page >= pages)
       setPage(Math.max(0, pages - 1));
   }, [data, page, pages]);
-  function change(v: string, k = "") {
-    go(v);
-    filter(k);
+  function change(v: View, k = "", nextGroup: Group = group) {
+    const url = new URL(location.href);
+    const key = Object.entries(tabs).find(([, name]) => name === v)![0];
+    url.searchParams.set("tab", key);
+    if (k) url.searchParams.set("scope", k);
+    else url.searchParams.delete("scope");
+    if (v === tabs.sync) url.searchParams.set("group", nextGroup);
+    else url.searchParams.delete("group");
+    if (url.href !== location.href) history.pushState(null, "", url);
+    navigate(readRoute());
+    if (v === view && v === tabs.sync) {
+      expand(false);
+      return;
+    }
+    resetView();
+  }
+  function resetView() {
     setPage(0);
     search("");
     expand(false);
@@ -141,14 +179,34 @@ function App() {
         query.current?.focus();
       }
     }
+    function restore() {
+      navigate(readRoute());
+      resetView();
+      open("");
+      setBulk(false);
+    }
+    window.addEventListener("popstate", restore);
     window.addEventListener("notice", handle);
     window.addEventListener("keydown", key);
     return () => {
+      window.removeEventListener("popstate", restore);
       window.removeEventListener("notice", handle);
       window.removeEventListener("keydown", key);
       clearTimeout(t);
     };
   }, []);
+  async function retryJobs() {
+    retryPending(true);
+    try {
+      await api("retry", {});
+      refresh();
+      notify("Failed jobs queued for retry");
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      retryPending(false);
+    }
+  }
   async function add(files: FileList) {
     let bad = 0,
       ok = 0;
@@ -179,9 +237,9 @@ function App() {
   }
   const select = () => input.current?.click();
   const nav = [
-    ["Library", LibraryBig],
-    ["Library health", HeartPulse],
-    ["Reader sync", Tablet],
+    [tabs.library, LibraryBig],
+    [tabs.health, HeartPulse],
+    [tabs.sync, Tablet],
   ] as const;
   const online = device?.phase === "Ready";
   return (
@@ -210,6 +268,7 @@ function App() {
             <button
               key={v}
               onClick={() => change(v)}
+              aria-current={view === v ? "page" : undefined}
               className={view === v ? "active" : ""}
             >
               <I />
@@ -284,19 +343,29 @@ function App() {
           </button>
         </div>
         <main>
+          {view === "Reader sync" && !device && (
+            <Loading failed={device === null}>Loading reader…</Loading>
+          )}
+          {view === "Library health" && !health && (
+            <Loading failed={health === null}>Loading library health…</Loading>
+          )}
           {view === "Library" && (
             <>
               <div className="between">
                 <div className="row">
                   <h1>{labels[scope] || "Library"}</h1>
                   <span className="count">
-                    {data?.total ?? 0} {data?.total === 1 ? "book" : "books"}
+                    {data ? (
+                      data.total + (data.total === 1 ? " book" : " books")
+                    ) : (
+                      <Loading failed={data === null}>Loading books…</Loading>
+                    )}
                   </span>
                   {scope && (
                     <button
                       className="icon"
                       aria-label="Remove filter"
-                      onClick={() => filter("")}
+                      onClick={() => change("Library")}
                     >
                       <X />
                     </button>
@@ -424,15 +493,9 @@ function App() {
                 <>
                   <div className="between">
                     <h2>Failed jobs</h2>
-                    <button
-                      onClick={() =>
-                        api("retry", {})
-                          .then(refresh)
-                          .catch((e) => notify(String(e)))
-                      }
-                    >
-                      <RefreshCw />
-                      Retry failed jobs
+                    <button disabled={retrying} onClick={retryJobs}>
+                      <RefreshCw className={retrying ? "spin" : ""} />
+                      {retrying ? "Retrying…" : "Retry failed jobs"}
                     </button>
                   </div>
                   {health.jobs.map((j) => (
@@ -449,7 +512,12 @@ function App() {
             </>
           )}
           {view === "Reader sync" && device && (
-            <Devices d={device} refresh={refresh} />
+            <Devices
+              d={device}
+              refresh={refresh}
+              group={group}
+              tab={(k) => change("Reader sync", "", k)}
+            />
           )}
         </main>
       </div>

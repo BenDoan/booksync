@@ -39,6 +39,8 @@ For access through Tailscale Serve only, set `BOOKSYNC_HOST=127.0.0.1` in `/etc/
 | `BOOKSYNC_PUBLIC_ORIGIN` | Optional exact browser origin (e.g. `https://books.example.org`) when a reverse proxy rewrites Host |
 | `BOOKSYNC_CONTACT` | Optional contact email included in Open Library's User-Agent |
 
+The URL tracks the active tab, library health filter and sync preview group. Bookmark `/?tab=health` for Library health or `/?tab=sync&group=device` for Device only. Back and Forward restore the selection.
+
 ## Storage and metadata
 
 - Back up the data directory while the service is stopped. The `library/Author/Title/Title.epub` files are portable. A short ID resolves name collisions. Metadata edits replace the file after validation. There is no archive of originals.

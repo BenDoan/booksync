@@ -10,7 +10,16 @@ import {
 } from "./comparison";
 import { useRef, useState } from "react";
 import { Check, Search } from "lucide-react";
-import { api, labels, Library, Modal, notify, useData, Volume } from "./common";
+import {
+  api,
+  labels,
+  Library,
+  Loading,
+  Modal,
+  notify,
+  useData,
+  Volume,
+} from "./common";
 import { EditionPicker } from "./editions";
 import { Detail, lookupMetadata, searchWorks, WorkResults } from "./metadata";
 
@@ -262,6 +271,9 @@ export function BulkUpdate({
               </button>
             </div>
             <div ref={body} className="bulk-body" inert={selecting}>
+              {!library && (
+                <Loading failed={library === null}>Loading books…</Loading>
+              )}
               {books.map((book) => {
                 const item = choices.get(book.id);
                 return (
@@ -505,8 +517,16 @@ export function BulkUpdate({
             </div>
             <footer>
               {busy ? (
-                <button onClick={() => controller.current?.abort()}>
-                  Stop after current request
+                <button
+                  disabled={controller.current?.signal.aborted}
+                  onClick={() => {
+                    controller.current?.abort();
+                    report("Stopping after current request…");
+                  }}
+                >
+                  {controller.current?.signal.aborted
+                    ? "Stopping…"
+                    : "Stop after current request"}
                 </button>
               ) : (
                 <>

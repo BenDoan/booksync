@@ -654,7 +654,11 @@ header {
   padding: 16px 24px;
   border-radius: 12px;
 }
+.toast .loading {
+  color: inherit;
+}
 .toast {
+  pointer-events: none;
   position: fixed;
   bottom: 22px;
   left: 50%;
@@ -979,4 +983,32 @@ button.danger {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+button:active:not(:disabled),
+.btn:active {
+  filter: brightness(0.9);
+}
+.loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--green);
+}
+.review-progress {
+  margin: 16px 0;
+}
+.review-progress progress {
+  display: block;
+  margin-top: 6px;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .spin {
+    animation: spin 0.9s linear infinite;
+  }
 }
