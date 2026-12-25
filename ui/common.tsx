@@ -11,7 +11,15 @@ export type Volume = {
   copy: string;
   isbn_ok: number;
 };
-export type Library = { books: Volume[]; total: number };
+export type Library = {
+  books: Volume[];
+  total: number;
+  group_count?: number;
+  groups?: {
+    reasons: string[];
+    books: (Volume & { path: string; publisher: string; date: string })[];
+  }[];
+};
 type ReaderIdentity = { device: string; host: string; version: string };
 export type Scan = ReaderIdentity & {
   count?: number;

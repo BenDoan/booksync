@@ -39,6 +39,7 @@ export type Work = {
 };
 export type WorkResults = { works: Work[]; more: boolean };
 export type Edition = {
+  has_cover: boolean;
   id: string;
   title: string;
   publisher: string;
