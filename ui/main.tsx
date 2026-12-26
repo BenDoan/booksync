@@ -3,6 +3,7 @@ import { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   LibraryBig,
+  WifiOff,
   Trash2,
   ListChecks,
   HeartPulse,
@@ -35,6 +36,7 @@ import {
   Library,
   api,
   useData,
+  useReconnecting,
   labels,
   notify,
 } from "./common";
@@ -218,6 +220,7 @@ function App() {
   const input = useRef<HTMLInputElement>(null),
     query = useRef<HTMLInputElement>(null);
   const refresh = () => reload((v) => v + 1);
+  const reconnecting = useReconnecting();
   const device = useData<Device>("device", version, 1200);
   const health = useData<Health>("health", version, 5000, true);
   const data = useData<Library>(
@@ -420,7 +423,16 @@ function App() {
           </button>
         </div>
         <main>
-          {view === "Reader sync" && !device && (
+          {reconnecting && (
+            <div className="connection-notice" role="status">
+              <WifiOff aria-hidden />
+              <span>
+                <strong>Can’t reach the BookSync server.</strong> Retrying
+                automatically…
+              </span>
+            </div>
+          )}
+          {view === "Reader sync" && !device && !reconnecting && (
             <Loading failed={device === null}>Loading reader…</Loading>
           )}
           {view === "Library health" && !health && (

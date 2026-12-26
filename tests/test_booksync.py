@@ -455,6 +455,9 @@ class Storage(unittest.TestCase):
             ("The state-of-the-art iPhone", "The State-of-the-Art iPhone"),
             ("The Rise of McDonald’s", None),
             ("To Be or Not to Be", None),
+            ("The Soul Of A New Machine", None),
+            ("The Soul of a New Machine", None),
+            ("The Soul Of A new Machine", "The Soul Of A New Machine"),
             ("1984", None),
         ]:
             with self.subTest(title=original):
@@ -463,6 +466,7 @@ class Storage(unittest.TestCase):
         self.assertEqual(suggested_title("a walk", ""), "A Walk")
         id = s.ingest(fixture("A walk in the park"), "test.epub")
         s.ingest(fixture("The Lord of the Rings"), "proper.epub")
+        s.ingest(fixture("The Soul Of A New Machine"), "capitalized.epub")
         s.ingest(b"broken", "a bad file.epub")
         self.assertEqual(s.health()["capitalization"], 1)
         self.assertEqual(s.listing("park", "capitalization")["books"][0]["id"], id)

@@ -129,7 +129,9 @@ def suggested_title(title, lang):
         lower = word.lower()
         boundary = index in (0, len(words) - 1) or any(c in gap for c in ":?!—")
         if not boundary and lower in _SMALL_WORDS:
-            word = lower
+            # Both "of a" and "Of A" are valid in an otherwise titled book.
+            if all_caps or not word.istitle():
+                word = lower
         elif word.islower() or (
             all_caps
             and word

@@ -61,7 +61,18 @@ def exercise(url, reader):
         )
         page = browser.new_page()
         page.set_default_timeout(5000)
+
+        def disconnected(route):
+            route.abort("connectionfailed")
+
+        page.route("**/api/**", disconnected)
         page.goto(url + "?tab=unknown")
+        notice = page.locator(".connection-notice")
+        expect(notice).to_contain_text("Can’t reach the BookSync server")
+        expect(page.get_by_text("Failed to fetch", exact=False)).to_have_count(0)
+        page.unroute("**/api/**", disconnected)
+        expect(notice).to_have_count(0)
+        expect(page.locator(".volume")).to_have_count(4)
         expect(page.get_by_role("heading", name="Library", exact=True)).to_be_visible()
         page.get_by_text("Library health", exact=True).click()
         expect(page).to_have_url(url + "/?tab=health")
