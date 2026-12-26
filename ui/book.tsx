@@ -104,15 +104,21 @@ function Reader({ b, close }: { b: Detail; close: () => void }) {
   );
 }
 export function BookModal({
+  deleteOnly,
   id,
   close,
   refresh,
 }: {
+  deleteOnly?: boolean;
   id: string;
   close: () => void;
   refresh: () => void;
 }) {
   const b = useData<Detail>("books/" + id);
+  if (b && deleteOnly)
+    return (
+      <DeleteDialog b={b} cancel={close} close={close} refresh={refresh} />
+    );
   return b ? (
     <Editor b={b} close={close} refresh={refresh} />
   ) : (
@@ -173,37 +179,14 @@ function Editor({
     }
   }
   if (reading) return <Reader b={b} close={() => read(false)} />;
-  async function remove() {
-    wait("Deleting…");
-    try {
-      await api("books/" + b.id, { hash: b.hash }, "DELETE");
-      refresh();
-      close();
-      notify("Book deleted from library");
-    } catch (e) {
-      notify(String(e));
-    } finally {
-      wait("");
-    }
-  }
   if (confirming)
     return (
-      <Modal busy={!!busy} close={() => confirm(false)}>
-        <h2>Delete book?</h2>
-        <p>
-          This permanently deletes <strong>{b.title}</strong>, its EPUB and
-          metadata history from BookSync. Copies on your reader stay in place.
-        </p>
-        <footer>
-          <button disabled={!!busy} onClick={() => confirm(false)}>
-            Cancel
-          </button>
-          <button className="danger" disabled={!!busy} onClick={remove}>
-            <Trash2 />
-            {busy || "Delete permanently"}
-          </button>
-        </footer>
-      </Modal>
+      <DeleteDialog
+        b={b}
+        cancel={() => confirm(false)}
+        close={close}
+        refresh={refresh}
+      />
     );
   return (
     <Modal close={close} wide={!!candidate} busy={busy === "Saving…"}>
@@ -356,6 +339,55 @@ function Editor({
           </form>
         </>
       )}
+    </Modal>
+  );
+}
+
+function DeleteDialog({
+  b,
+  cancel,
+  close,
+  refresh,
+}: {
+  b: Detail;
+  cancel: () => void;
+  close: () => void;
+  refresh: () => void;
+}) {
+  const [busy, wait] = useState("");
+  async function remove() {
+    wait("Deleting…");
+    try {
+      await api("books/" + b.id, { hash: b.hash }, "DELETE");
+      refresh();
+      close();
+      notify("Book deleted from library");
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      wait("");
+    }
+  }
+  return (
+    <Modal busy={!!busy} close={cancel}>
+      <h2>Delete book?</h2>
+      <p>
+        <strong>{b.title}</strong> by {b.author}
+      </p>
+      <p className="delete-path">{b.path}</p>
+      <p>
+        This permanently deletes the EPUB and metadata history from BookSync.
+        Copies on your reader stay in place.
+      </p>
+      <footer>
+        <button disabled={!!busy} onClick={cancel}>
+          Cancel
+        </button>
+        <button className="danger" disabled={!!busy} onClick={remove}>
+          <Trash2 />
+          {busy || "Delete permanently"}
+        </button>
+      </footer>
     </Modal>
   );
 }

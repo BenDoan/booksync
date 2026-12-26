@@ -3,6 +3,7 @@ import { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   LibraryBig,
+  Trash2,
   ListChecks,
   HeartPulse,
   Tablet,
@@ -210,6 +211,7 @@ function App() {
   const [version, reload] = useState(0),
     [bulk, setBulk] = useState(false),
     [id, open] = useState(""),
+    [deleteId, setDeleteId] = useState(""),
     [msg, say] = useState(""),
     [drag, drop] = useState(false),
     [menu, expand] = useState(false);
@@ -532,28 +534,39 @@ function App() {
                       </div>
                       <div className={list ? "list" : "grid"}>
                         {books.map((b) => (
-                          <button
-                            className="volume"
-                            key={b.id}
-                            onClick={() => open(b.id)}
-                          >
-                            <Cover b={b} />
-                            <div>
-                              <b>{b.title}</b>
-                              <small>{b.author}</small>
-                              <small>
-                                {[b.publisher, b.date]
-                                  .filter(Boolean)
-                                  .join(" · ")}
-                              </small>
-                              <small>
-                                {b.isbn ? "ISBN " + b.isbn : "No ISBN"}
-                              </small>
-                              <small className="duplicate-file">
-                                {b.path.split("/").pop()}
-                              </small>
-                            </div>
-                          </button>
+                          <div className="library-book" key={b.id}>
+                            {" "}
+                            <button
+                              className="volume"
+
+                              onClick={() => open(b.id)}
+                            >
+                              <Cover b={b} />
+                              <div>
+                                <b>{b.title}</b>
+                                <small>{b.author}</small>
+                                <small>
+                                  {[b.publisher, b.date]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </small>
+                                <small>
+                                  {b.isbn ? "ISBN " + b.isbn : "No ISBN"}
+                                </small>
+                                <small className="duplicate-file">
+                                  {b.path.split("/").pop()}
+                                </small>
+                              </div>
+                            </button>
+                            <button
+                              className="icon delete-book"
+                              title="Delete book"
+                              aria-label={`Delete ${b.title} by ${b.author}`}
+                              onClick={() => setDeleteId(b.id)}
+                            >
+                              <Trash2 />
+                            </button>
+                          </div>
                         ))}
                       </div>
                     </section>
@@ -562,22 +575,33 @@ function App() {
               ) : (
                 <div className={list ? "list" : "grid"}>
                   {data?.books.map((b) => (
-                    <button
-                      className="volume"
-                      key={b.id}
-                      onClick={() => open(b.id)}
-                    >
-                      <Cover b={b} />
-                      <div>
-                        <b>{b.title}</b>
-                        <small>{b.author}</small>
-                        {b.invalid && (
-                          <span className="warning">Invalid EPUB</span>
-                        )}
-                      </div>
-                      {list && <small>{b.isbn}</small>}
-                      {list && b.copy && <CheckCircle2 />}
-                    </button>
+                    <div className="library-book" key={b.id}>
+                      {" "}
+                      <button
+                        className="volume"
+
+                        onClick={() => open(b.id)}
+                      >
+                        <Cover b={b} />
+                        <div>
+                          <b>{b.title}</b>
+                          <small>{b.author}</small>
+                          {b.invalid && (
+                            <span className="warning">Invalid EPUB</span>
+                          )}
+                        </div>
+                        {list && <small>{b.isbn}</small>}
+                        {list && b.copy && <CheckCircle2 />}
+                      </button>
+                      <button
+                        className="icon delete-book"
+                        title="Delete book"
+                        aria-label={`Delete ${b.title} by ${b.author}`}
+                        onClick={() => setDeleteId(b.id)}
+                      >
+                        <Trash2 />
+                      </button>
+                    </div>
                   ))}
                 </div>
               )}
@@ -665,6 +689,14 @@ function App() {
           initialScope={scope}
           initialQuery={q}
           close={() => setBulk(false)}
+          refresh={refresh}
+        />
+      )}
+      {deleteId && (
+        <BookModal
+          deleteOnly
+          id={deleteId}
+          close={() => setDeleteId("")}
           refresh={refresh}
         />
       )}
