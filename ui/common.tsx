@@ -73,6 +73,14 @@ export const labels: Record<string, string> = {
   failed: "Failed jobs",
   ready: "Device-ready books",
 };
+class ConnectionError extends Error {
+  constructor() {
+    super(
+      "Can’t reach the BookSync server. Check your connection and try again.",
+    );
+  }
+}
+
 export async function api<T>(
   url: string,
   body?: unknown,
@@ -88,7 +96,10 @@ export async function api<T>(
           headers: form ? {} : { "Content-Type": "application/json" },
           body: form ? body : JSON.stringify(body),
         },
-  );
+  ).catch(() => {
+    throw new ConnectionError();
+  });
+  if ([502, 503, 504].includes(r.status)) throw new ConnectionError();
   if (!r.ok)
     throw Error(
       (await r.json().catch(() => null))?.detail ||
@@ -96,6 +107,19 @@ export async function api<T>(
     );
   return r.json();
 }
+// Each mounted read owns one retry. Keep a single notice until all recover.
+const retries = new Set<() => void>();
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+export function useReconnecting() {
+  return React.useSyncExternalStore(subscribe, () => retries.size > 0);
+}
+
 export function useData<T>(
   url: string,
   version = 0,
@@ -107,24 +131,42 @@ export function useData<T>(
   useEffect(() => {
     let active = true,
       t: number;
+    function recovered() {
+      if (retries.delete(load)) listeners.forEach((listener) => listener());
+    }
     async function load() {
+      let delay = interval;
       try {
         const v = await api<T>(url);
-        if (active) set({ url, data: v });
-      } catch (e) {
         if (active) {
+          recovered();
+          set({ url, data: v });
+        }
+      } catch (e) {
+        if (!active) return;
+        if (e instanceof ConnectionError) {
+          if (!retries.has(load)) {
+            retries.add(load);
+            listeners.forEach((listener) => listener());
+          }
+          delay = 2000;
+          // Never present cached reader controls as connected.
+          if (url === "device") set({ url, data: null });
+        } else {
+          recovered();
           set((prev) =>
             prev?.url === url && keepOnError ? prev : { url, data: null },
           );
           notify(String(e));
         }
       } finally {
-        if (active && interval) t = window.setTimeout(load, interval);
+        if (active && delay) t = window.setTimeout(load, delay);
       }
     }
     load();
     return () => {
       active = false;
+      recovered();
       clearTimeout(t);
     };
   }, [url, version, interval, keepOnError]);
