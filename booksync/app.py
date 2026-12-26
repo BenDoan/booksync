@@ -171,7 +171,7 @@ def pages(id: str):
 
 @app.delete("/api/books/{id}")
 def delete_book(id: str, payload: dict):
-    if not sync.mutex.acquire(False):
+    if not sync.mutex.acquire(timeout=0.5):
         raise HTTPException(409, "Reader busy. Try again after sync.")
     try:
         s.delete_book(id, payload.get("hash"))
@@ -313,7 +313,8 @@ def action(action: str, payload: dict):
         return {}
     if action not in ("scan", "send", "update", "resume", "review"):
         raise ValueError("Invalid command")
-    if not sync.mutex.acquire(False):
+    # Allow a short background status poll to finish before rejecting a user action.
+    if not sync.mutex.acquire(timeout=0.5):
         raise HTTPException(409, "Reader busy")
     if action == "review":
         try:

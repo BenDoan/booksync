@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "npm run build && python -m unittest discover -v && python -m tests.bulk_ui",
-    "build": "tsc --noEmit && vite build"
+    "test": "bash tests/check.sh",
+    "build": "bash scripts/build.sh"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.2.0",
