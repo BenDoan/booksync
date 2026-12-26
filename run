@@ -15,7 +15,7 @@ if [[ ! -d node_modules || $(cat .build-js 2>/dev/null || true) != "$js" ]]; the
   npm ci --no-audit --no-fund
   echo "$js" > .build-js
 fi
-ui=$(fingerprint package*.json index.html tsconfig.json public/* ui/*)
+ui=$(fingerprint package*.json index.html tsconfig.json scripts/build.sh public/* ui/*)
 if [[ ! -f dist/index.html || $(cat .build-ui 2>/dev/null || true) != "$ui" ]]; then
   npm run build
   echo "$ui" > .build-ui

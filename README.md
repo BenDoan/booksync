@@ -94,4 +94,6 @@ npm ci
 npm test
 ```
 
+`npm run build` runs TypeScript checks and Vite in parallel. `npm test` overlaps that build with backend tests and starts Chromium once the build passes. CI uses `npm test -- --ci` to also install Node and Python dependencies concurrently and prepare Chromium while backend tests run.
+
 For backend checks alone, run `python -m unittest discover -v`. The optional `python -m tests.restart` runs the launcher twice and interrupts an upload after the reader stores the file. This separate test needs free loopback ports 80, 81 and 18119 and permission to bind them as an unprivileged user. Do not run it as root.

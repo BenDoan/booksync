@@ -95,7 +95,11 @@ class MockReader:
                 self.respond({})
 
         self.http = ThreadingHTTPServer((HOST, http_port), Handler)
-        for target in (self.ws.serve_forever, self.http.serve_forever, self.discover):
+        # Keep shutdown from waiting for the default half-second HTTP poll.
+        def serve_http():
+            self.http.serve_forever(poll_interval=0.02)
+
+        for target in (self.ws.serve_forever, serve_http, self.discover):
             threading.Thread(target=target, daemon=True).start()
 
     def discover(self):

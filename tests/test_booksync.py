@@ -775,6 +775,29 @@ class ReaderTests(unittest.TestCase):
         self.addCleanup(self.reader.close)
         self.enterContext(patch.object(sync, "CrossInk", self.reader.client))
 
+    def test_import_during_reader_poll(self):
+        path = "/pending.epub"
+        self.reader.files[path] = fixture("Pending")
+        sync.run_session("scan", HOST)
+        payload = {"path": path, "action": "import"}
+        with TestClient(app) as api:
+            # A sustained lock must still prevent concurrent reader access.
+            with sync.mutex:
+                response = api.post("/api/device/review", json=payload)
+                self.assertEqual(response.status_code, 409)
+                self.assertFalse(self.reader.downloads)
+
+            # A short poll ending while the import waits must not lose the action.
+            sync.mutex.acquire()
+            release = threading.Timer(0.1, sync.mutex.release)
+            release.start()
+            try:
+                api.post("/api/device/review", json=payload).raise_for_status()
+            finally:
+                release.join()
+            self.assertEqual(self.reader.downloads, [path])
+            self.assertEqual(s.listing("Pending")["total"], 1)
+
     def test_x3_modes(self):
         self.reader.model = "X3"
         self.check_modes((528, 704))
