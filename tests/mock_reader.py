@@ -22,6 +22,8 @@ class MockReader:
         self.files = {}
         self.uploads = []
         self.downloads = []
+        self.deletions = []
+        self.keep_deleted = False
         self.hashes = {}
         self.drop = False
         self.pause = None
@@ -83,6 +85,20 @@ class MockReader:
                     self.send_error(404)
 
             def do_POST(self):
+                if self.path == "/delete":
+                    fields = parse_qs(
+                        self.rfile.read(int(self.headers["Content-Length"])).decode()
+                    )
+                    path = fields["path"][0]
+                    if reader.files.get(path) is None:
+                        self.send_error(404)
+                        return
+                    reader.deletions.append(path)
+                    if not reader.keep_deleted:
+                        del reader.files[path]
+                        reader.hashes.pop(path, None)
+                    self.respond(b"All items deleted successfully")
+                    return
                 if self.path != "/mkdir":
                     self.send_error(405)
                     return
@@ -95,6 +111,7 @@ class MockReader:
                 self.respond({})
 
         self.http = ThreadingHTTPServer((HOST, http_port), Handler)
+
         # Keep shutdown from waiting for the default half-second HTTP poll.
         def serve_http():
             self.http.serve_forever(poll_interval=0.02)

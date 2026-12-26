@@ -775,6 +775,65 @@ class ReaderTests(unittest.TestCase):
         self.addCleanup(self.reader.close)
         self.enterContext(patch.object(sync, "CrossInk", self.reader.client))
 
+    def test_delete_reader_copy(self):
+        book = s.ingest(fixture(), "test")
+        sync.run_session("scan", HOST)
+        sync.run_session("send")
+        row = sync.preview()["groups"]["unchanged"][0]
+        path = row["path"]
+        with TestClient(app) as api:
+            payload = {"path": path, "token": row["deleteToken"]}
+            api.post("/api/device/delete", json=payload).raise_for_status()
+            self.assertEqual(
+                api.post("/api/device/delete", json=payload).status_code, 400
+            )
+            self.assertEqual(api.get("/api/device").json()["scan"]["count"], 0)
+        self.assertEqual(self.reader.deletions, [path])
+        self.assertNotIn(path, self.reader.files)
+        self.assertTrue((s.ROOT / s.get(book)["path"]).is_file())
+        missing = sync.preview()["groups"]["missing"][0]
+        self.assertEqual(missing["id"], book)
+        self.assertNotIn("deleteToken", missing)
+        self.assertFalse(self.reader.downloads)
+
+    def test_reader_delete_guards(self):
+        r = self.reader
+        path = "/A & B + 漢字.EPUB"
+        r.files[path] = b"test"
+        r.hashes[path] = "a" * 64
+        sync.run_session("scan", HOST)
+        token = sync.preview()["groups"]["device"][0]["deleteToken"]
+        for invalid in ("/", "/other.epub", "/../file.epub", None):
+            with self.assertRaises(ValueError):
+                sync.delete_reader_book(invalid, token)
+        r.model = "X3"
+        with self.assertRaisesRegex(ValueError, "Reader changed"):
+            sync.delete_reader_book(path, token)
+        r.model = "X4 Pro"
+        r.hashes[path] = "b" * 64
+        with self.assertRaisesRegex(ValueError, "changed"):
+            sync.delete_reader_book(path, token)
+        r.hashes[path] = "a" * 64
+        r.files[path] = None
+        with self.assertRaisesRegex(ValueError, "changed"):
+            sync.delete_reader_book(path, token)
+        r.files[path] = b"test"
+        sync.run_session("scan", HOST)
+        with self.assertRaisesRegex(ValueError, "inventory changed"):
+            sync.delete_reader_book(path, token)
+        self.assertFalse(r.deletions)
+        sync.review(path, "ignore")
+        token = sync.preview()["groups"]["ignored"][0]["deleteToken"]
+        r.keep_deleted = True
+        with self.assertRaisesRegex(ValueError, "still present"):
+            sync.delete_reader_book(path, token)
+        self.assertTrue(sync.preview()["groups"]["ignored"])
+        r.keep_deleted = False
+        sync.delete_reader_book(path, token)
+        self.assertFalse(sync.preview()["groups"]["ignored"])
+        self.assertFalse(r.files)
+        self.assertFalse(r.downloads)
+
     def test_import_during_reader_poll(self):
         path = "/pending.epub"
         self.reader.files[path] = fixture("Pending")

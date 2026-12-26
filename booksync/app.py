@@ -311,14 +311,17 @@ def action(action: str, payload: dict):
     if action == "cancel":
         sync.cancel_scan()
         return {}
-    if action not in ("scan", "send", "update", "resume", "review"):
+    if action not in ("scan", "send", "update", "resume", "review", "delete"):
         raise ValueError("Invalid command")
     # Allow a short background status poll to finish before rejecting a user action.
     if not sync.mutex.acquire(timeout=0.5):
         raise HTTPException(409, "Reader busy")
-    if action == "review":
+    if action in ("review", "delete"):
         try:
-            sync.review(payload["path"], payload["action"], payload.get("id", ""))
+            if action == "delete":
+                sync.delete_reader_book(payload.get("path"), payload.get("token"))
+            else:
+                sync.review(payload["path"], payload["action"], payload.get("id", ""))
         finally:
             sync.mutex.release()
         return {}

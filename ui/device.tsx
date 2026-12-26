@@ -2,6 +2,7 @@ import { UploadMeter } from "./upload";
 import { useState, useEffect } from "react";
 import {
   Tablet,
+  Trash2,
   RefreshCw,
   ArrowUpFromLine,
   Wifi,
@@ -24,6 +25,7 @@ import {
 type Item = {
   title: string;
   path: string;
+  deleteToken?: string;
   author: string;
   id?: string;
   exact?: boolean;
@@ -35,10 +37,12 @@ export const groupNames = {
   outdated: "Outdated",
   device: "Device only",
   conflict: "Conflicts",
+  ignored: "Ignored",
 };
 export type Group = keyof typeof groupNames;
 type Preview = { scan: Scan; groups: Record<Group, Item[]> };
 const feedback = {
+  delete: "Deleting from reader…",
   scan: "Connecting to reader…",
   send: "Starting sync…",
   update: "Preparing update…",
@@ -70,12 +74,14 @@ export function Devices({
     [pending, setPending] = useState<Command>(),
     [failure, setFailure] = useState(""),
     [item, review] = useState<Item>(),
+    [deleting, setDeleting] = useState<{ book: Item; scan: Scan }>(),
     [q, search] = useState(""),
     [version, reload] = useState(0),
     [limit, more] = useState(50);
   useEffect(() => {
     more(50);
     review(undefined);
+    setDeleting(undefined);
     search("");
     setFailure("");
   }, [group]);
@@ -99,7 +105,19 @@ export function Devices({
     setPending(action);
     setFailure("");
     try {
-      if (action === "import" || action === "match" || action === "ignore") {
+      if (action === "delete" && deleting) {
+        await api("device/delete", {
+          path: deleting.book.path,
+          token: deleting.book.deleteToken,
+        });
+        setDeleting(undefined);
+        notify("Book deleted from reader");
+        reload((v) => v + 1);
+      } else if (
+        action === "import" ||
+        action === "match" ||
+        action === "ignore"
+      ) {
         await api("device/review", { action, path: item?.path, ...payload });
         notify(completed[action]);
         review(undefined);
@@ -110,7 +128,7 @@ export function Devices({
       }
       refresh();
     } catch (e) {
-      if (item) setFailure(String(e));
+      if (item || deleting) setFailure(String(e));
       else notify(String(e));
     } finally {
       setPending(undefined);
@@ -161,7 +179,7 @@ export function Devices({
             Connect & scan
           </button>
         </div>
-        {pending && !item && (
+        {pending && !item && !deleting && (
           <div className="toast">
             <Loading>{feedback[pending]}</Loading>
           </div>
@@ -308,7 +326,7 @@ export function Devices({
             </p>
           )}
           {preview.groups[group].slice(0, limit).map((r, i) => (
-            <div key={i} className="line">
+            <div key={i} className="line reader-file">
               <div>
                 <b>{r.title}</b>
                 <small>
@@ -335,6 +353,20 @@ export function Devices({
                   Send updated copy
                 </button>
               )}
+              {r.deleteToken && (
+                <button
+                  className="icon delete-book"
+                  disabled={!online}
+                  aria-label={`Delete ${r.path} from reader`}
+                  title="Delete from reader"
+                  onClick={() => {
+                    setFailure("");
+                    setDeleting({ book: r, scan: preview.scan });
+                  }}
+                >
+                  <Trash2 />
+                </button>
+              )}
             </div>
           ))}
           {!preview.groups[group].length && <p>No books in this group.</p>}
@@ -342,6 +374,38 @@ export function Devices({
             <button onClick={() => more(limit + 50)}>Show more</button>
           )}
         </>
+      )}
+      {deleting && (
+        <Modal busy={!!pending} close={() => setDeleting(undefined)}>
+          <h2>Delete from reader?</h2>
+          <p>
+            Permanently delete <strong>{deleting.book.title}</strong> from{" "}
+            {readerName(deleting.scan)} ({deleting.scan.host})?
+          </p>
+          <p className="delete-path">{deleting.book.path}</p>
+          <p>
+            This may be the only copy. Your BookSync library stays unchanged. If
+            the book is in your library, Sync missing books can send it again.
+          </p>
+          {failure && (
+            <p role="alert" className="warning">
+              {failure}
+            </p>
+          )}
+          <footer>
+            <button disabled={!!pending} onClick={() => setDeleting(undefined)}>
+              Cancel
+            </button>
+            <button
+              className="danger"
+              disabled={!online || deleting.scan.at !== d.scan?.at}
+              onClick={() => command("delete")}
+            >
+              <Trash2 />
+              {pending === "delete" ? feedback.delete : "Delete from reader"}
+            </button>
+          </footer>
+        </Modal>
       )}
       {item && (
         <Modal busy={!!pending} close={() => review(undefined)}>

@@ -383,6 +383,22 @@ def exercise(url, reader):
             expect(page.get_by_text("Book imported into library")).to_be_visible()
             expect(page.get_by_text("Device only · 0")).to_be_visible()
             assert reader.downloads == ["/Inbox/Example.epub"]
+        # The imported EPUB duplicates a synced book. Remove only the extra file.
+        page.get_by_text("Conflicts · 1").click()
+        duplicate = sync.preview()["groups"]["conflict"][0]["path"]
+        remove = page.get_by_role("button", name=f"Delete {duplicate} from reader")
+        remove.click()
+        expect(dialog).to_contain_text(duplicate)
+        dialog.get_by_text("Cancel", exact=True).click()
+        assert not reader.deletions
+        remove.click()
+        dialog.get_by_role("button", name="Delete from reader").click()
+        expect(page.get_by_text("Book deleted from reader")).to_be_visible()
+        expect(remove).to_have_count(0)
+        expect(page.get_by_text("Conflicts · 0")).to_be_visible()
+        expect(page.get_by_text("Up to date · 4")).to_be_visible()
+        assert reader.deletions == [duplicate]
+        assert reader.downloads == ["/Inbox/Example.epub"]
         page.get_by_text("Library health", exact=True).click()
         page.get_by_role("button", name="Bulk update", exact=True).click()
         page.get_by_text("Select ISBNs on page").click()
