@@ -119,6 +119,32 @@ class CrossInk:
             done += 1
         return paths
 
+    def delete_epub(self, path, size, sha):
+        target = PurePosixPath(path)
+        folder = str(target.parent)
+        if (
+            not path.startswith("/")
+            or path.startswith("//")
+            or str(target) != path
+            or ".." in target.parts
+            or "\\" in path
+            or any(ord(ch) < 32 for ch in path)
+            or target.suffix.lower() != ".epub"
+        ):
+            raise ValueError("Invalid reader EPUB path")
+        listing = self.files(folder)
+        current = self.hashes.get(path)
+        if listing.get(target.name) != size or (sha and current and current != sha):
+            raise ValueError("Reader file changed or missing. Scan again.")
+        httpx.post(
+            self.base + "/delete",
+            data={"path": path},
+            timeout=20,
+            trust_env=False,
+        ).raise_for_status()
+        if target.name in self.files(folder):
+            raise ValueError("File still present on reader. Scan again.")
+
     def download(self, path, size):
         if size > LIMIT:
             raise ValueError("Device file too large")

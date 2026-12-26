@@ -8,6 +8,8 @@ import unicodedata
 from collections import defaultdict
 from pathlib import PurePosixPath
 
+import httpx
+
 from . import store as s
 from .crossink import CrossInk, discover
 from .epub import digest, safe
@@ -208,6 +210,49 @@ def destination(book, update=False):
     return f"/Books/{initial}/{title} - {book['id'][:8]}{suffix}.epub"
 
 
+def delete_token(scan_info, record):
+    # Bind confirmation to the exact scan and file, including its reader and revision.
+    return digest(json.dumps([scan_info["at"], record], sort_keys=True).encode())
+
+
+def delete_reader_book(path, token):
+    scan_info = s.setting("scan", {})
+    key = scan_info.get("key")
+    if not key or not isinstance(path, str):
+        raise ValueError("Scan the reader first.")
+    record = records(key).get(path)
+    if not record or token != delete_token(scan_info, record):
+        raise ValueError("The inventory changed. Refresh your preview.")
+    dev = client()
+    try:
+        identity = dev.status()
+        if identity["key"] != key or identity["device"] != scan_info["device"]:
+            raise ValueError("Reader changed. Scan again.")
+        dev.delete_epub(path, record["size"], record["hash"])
+    except httpx.HTTPError as exc:
+        reason = (
+            f"HTTP {exc.response.status_code}"
+            if isinstance(exc, httpx.HTTPStatusError)
+            else type(exc).__name__
+        )
+        raise ValueError(
+            f"Could not confirm reader deletion ({reason}). Scan again."
+        ) from exc
+
+    with s.lock, s.db() as c:
+        c.execute("delete from remote where device=? and path=?", (key, path))
+        c.execute("delete from outgoing where device=? and path=?", (key, path))
+        if record["book"]:
+            c.execute(
+                "delete from jobs where kind in (?,?) and ref=?",
+                ("send:" + key, "update:" + key, record["book"]),
+            )
+        scan_info["count"] = c.execute(
+            "select count(*) from remote where device=?", (key,)
+        ).fetchone()[0]
+        s.save_scan(c, scan_info)
+
+
 def preview():
     scan_info = s.setting("scan", {})
     key = scan_info.get("key", "")
@@ -242,7 +287,10 @@ def preview():
         ):
             if keyname := filename_key(name):
                 by_name[keyname].add(b["id"])
-    result = {k: [] for k in ("missing", "unchanged", "outdated", "device", "conflict")}
+    result = {
+        k: []
+        for k in ("missing", "unchanged", "outdated", "device", "conflict", "ignored")
+    }
     present = set()
     uncertain = set()
     occupied = {p.casefold() for p in [*remote, *scan_info.get("folders", [])]}
@@ -262,7 +310,16 @@ def preview():
 
     for r in sorted(remote.values(), key=stale):
         path = r["path"]
+        token = delete_token(scan_info, r)
         if r["decision"] == "ignore":
+            result["ignored"].append(
+                dict(
+                    path=path,
+                    title=PurePosixPath(path).name,
+                    author="",
+                    deleteToken=token,
+                )
+            )
             continue
         id = r["book"]
         if id in books:
@@ -277,12 +334,18 @@ def preview():
             if id in present:
                 kind = "conflict"
             result[kind].append(
-                dict(id=id, title=b["title"], author=b["author"], path=path)
+                dict(
+                    id=id,
+                    title=b["title"],
+                    author=b["author"],
+                    path=path,
+                    deleteToken=token,
+                )
             )
             present.add(id)
         else:
-            unknown.append(r)
-    for r in unknown:
+            unknown.append((r, token))
+    for r, token in unknown:
         path = PurePosixPath(r["path"])
         exact = hashes.get(r["hash"])
         if exact:
@@ -301,6 +364,7 @@ def preview():
                 path=r["path"],
                 title=path.name,
                 author="",
+                deleteToken=token,
                 exact=bool(exact),
                 suggestions=[
                     dict(id=i, title=books[i]["title"], author=books[i]["author"])

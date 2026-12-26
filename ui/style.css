@@ -1195,3 +1195,17 @@ button:active:not(:disabled),
   overflow-wrap: anywhere;
   font-family: monospace;
 }
+
+.reader-file > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 600px) {
+  .reader-file {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .reader-file > div:first-child {
+    flex-basis: 100%;
+  }
+}
