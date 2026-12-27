@@ -687,10 +687,37 @@ class Storage(unittest.TestCase):
         optimized = Book(s.copy_path(b).read_bytes())
         im = Image.open(io.BytesIO(optimized.cover()))
         self.assertEqual(
-            (im.size, im.mode, im.getpixel((0, 0))[1]), ((480, 640), "LA", 128)
+            (im.size, im.mode, im.getpixel((0, 0))[3]), ((480, 640), "RGBA", 128)
         )
         self.assertEqual((s.ROOT / b["path"]).read_bytes(), data)
         self.assertEqual(isbn("9780441172710"), "")
+
+    def test_x4_first_page_images(self):
+        # Exercise a progressive JPEG, transparent PNG and a mislabeled image.
+        data = io.BytesIO(fixture())
+        jpeg = io.BytesIO()
+        Image.new("RGB", (1400, 2100), "green").save(jpeg, "JPEG", progressive=True)
+        with zipfile.ZipFile(data, "a") as archive:
+            archive.writestr("O/title.JPG", jpeg.getvalue())
+            archive.writestr("O/other.jpg", archive.read("O/cover.png"))
+        source = Book(data.getvalue())
+        copy = Book(source.rewrite(optimize=True))
+        self.assertEqual(copy.spine, source.spine)
+        for path in source.zip.namelist():
+            entry = copy.zip.getinfo(path)
+            if path.lower().endswith((".jpg", ".png")):
+                self.assertEqual(entry.compress_type, zipfile.ZIP_STORED)
+                with Image.open(io.BytesIO(copy.zip.read(path))) as im:
+                    im.load()
+                    self.assertLessEqual(im.width, 480)
+                    self.assertLessEqual(im.height, 800)
+                    if path.endswith(".png"):
+                        self.assertEqual((im.format, im.mode), ("PNG", "RGBA"))
+                    else:
+                        self.assertEqual((im.format, im.mode), ("JPEG", "RGB"))
+                        self.assertNotIn("progressive", im.info)
+            else:
+                self.assertEqual(copy.zip.read(path), source.zip.read(path))
 
     def test_many(self):
         with s.db() as c:
@@ -1112,6 +1139,41 @@ class ReaderTests(unittest.TestCase):
                     break
                 time.sleep(0.1)
             self.assertEqual(len(self.reader.uploads), 2)
+
+    def test_x4_legacy_copy_update(self):
+        original = fixture()
+        id = s.ingest(original, "test")
+        book = s.get(id)
+        path = sync.destination(book, update=True)
+        old = Book(original).rewrite({"publisher": "Legacy copy"})
+        self.reader.files["/Books"] = None
+        self.reader.files["/Books/I"] = None
+        self.reader.files[path] = old
+        sync.run_session("scan", HOST)
+        sha = sync.digest(old)
+        sync.remember(HOST, path, len(old), sha, id, book["hash"])
+        with s.db() as c:
+            c.execute(
+                "update books set version='balanced-1',copy=? where id=?", (sha, id)
+            )
+            c.execute("delete from jobs where kind='convert'")
+        s.init()
+        self.assertFalse(s.get(id)["copy"])
+        self.assertEqual(sync.preview()["groups"]["outdated"][0]["path"], path)
+        sync.run_session("send")
+        self.assertFalse(self.reader.uploads)
+        sync.run_session("update", update=id)
+        self.assertEqual(self.reader.files[path], old)
+        (new_path,) = self.reader.uploads
+        self.assertNotEqual(new_path, path)
+        self.assertEqual(
+            Book(self.reader.files[new_path]).zip.getinfo("O/cover.png").compress_type,
+            zipfile.ZIP_STORED,
+        )
+        groups = sync.preview()["groups"]
+        self.assertEqual(groups["unchanged"][0]["path"], new_path)
+        self.assertEqual(groups["conflict"][0]["path"], path)
+        self.assertFalse(groups["outdated"])
 
     def test_update_and_size(self):
         r = self.reader

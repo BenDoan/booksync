@@ -81,6 +81,12 @@ Reader uploads show the prepared file size and an estimate based on bytes acknow
 
 BookSync prepares copies for the last successfully scanned reader. Scan again when switching readers. Each model has its own cache, so switching back reuses prepared copies. With no previous scan, BookSync prepares X4 Pro copies.
 
+### X4 Pro opening problems
+
+BookSync rebuilds its X4 Pro cache on upgrade. The new copies use baseline JPEG and non-interlaced RGB or RGBA PNG images with gray tones. The EPUB stores these already-compressed images without a second compression layer. X3 conversion is unchanged.
+
+To test a book that stalls, scan the X4 Pro and choose **Outdated → Send updated copy** for one affected title. BookSync recognizes older conversions by their recorded hashes. The new update ends in `-v2.epub` and leaves the existing file in place. Try turning several pages before removing either copy. If the problem persists, download **EPUB** from the library and transfer it directly under a different filename to compare the library file with the reader conversion.
+
 ## Checks
 
 [GitHub Actions](.github/workflows/tests.yml) runs the production build, Python tests and Chromium checks when a pull request opens, reopens, receives new commits or becomes ready for review. The tests use temporary storage, simulated Open Library responses and mock CrossInk readers on loopback. No physical reader or API key is needed.
