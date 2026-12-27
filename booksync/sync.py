@@ -473,6 +473,9 @@ def run_session(command, host="", update="", stop=None):
         size=0,
         can_abort=staged,
     )
+    # FAT is case-insensitive. Keep the spelling reported by the reader for
+    # upload verification and matching the next scan against outgoing records.
+    entries = {p.casefold(): p for p in paths}
     for job, id in jobs:
         if stop and stop.is_set():
             return
@@ -499,13 +502,20 @@ def run_session(command, host="", update="", stop=None):
                         s.convert(id)
                         book = s.get(id)
                     data = s.copy_path(book, version).read_bytes()
-                path = destination(book, update=job != kind)
-                folder = path.rsplit("/", 1)[0]
-                for directory in ("/Books", folder):
-                    if directory not in paths:
-                        parent, name = directory.rsplit("/", 1)
-                        dev.mkdir(parent or "/", name)
-                        paths[directory] = None
+                target = PurePosixPath(destination(book, update=job != kind))
+                folder = PurePosixPath("/")
+                for name in target.parent.parts[1:]:
+                    directory = str(folder / name)
+                    existing = entries.get(directory.casefold())
+                    if existing is None:
+                        folder /= dev.mkdir(str(folder), name)
+                        entries[directory.casefold()] = str(folder)
+                        paths[str(folder)] = None
+                    elif paths[existing] is None:
+                        folder = PurePosixPath(existing)
+                    else:
+                        raise ValueError(f"A file blocks the reader folder {existing}.")
+                path = str(folder / target.name)
                 sha = digest(data)
                 with transfer_gate:
                     if cancelled.is_set():

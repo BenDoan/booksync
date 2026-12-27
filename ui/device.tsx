@@ -187,7 +187,7 @@ export function Devices({
         <p>Last contact · {when(d.last || d.scan?.at)}</p>
         {d.error && (
           <div className="warning">
-            <AlertCircle /> {d.error} · Check Wi-Fi and scan again.
+            <AlertCircle /> {d.error} · Scan again after resolving the issue.
           </div>
         )}
         {scanning ? (

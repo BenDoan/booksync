@@ -166,12 +166,30 @@ class CrossInk:
         return bytes(buf)
 
     def mkdir(self, path, name):
-        httpx.post(
+        response = httpx.post(
             self.base + "/mkdir",
             data={"path": path, "name": name},
             trust_env=False,
             timeout=15,
-        ).raise_for_status()
+        )
+        if response.is_success:
+            return name
+        target = PurePosixPath(path) / name
+        reason = " ".join(response.text.split())[:180]
+        if response.status_code == 400 and reason == "Folder already exists":
+            # A stale listing or a concurrent mkdir can race the initial scan.
+            for entry, size in self.files(path).items():
+                if entry.casefold() == name.casefold():
+                    if size is None:
+                        return entry
+                    reason = "A file occupies the folder path"
+                    break
+            else:
+                reason = "Folder already exists but is missing from the reader listing"
+        raise ValueError(
+            f"Could not create {target} on the reader (HTTP {response.status_code}). "
+            f"{reason or response.reason_phrase}"
+        )
 
     def upload(self, path, data, progress):
         dest = PurePosixPath(path)

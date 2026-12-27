@@ -855,6 +855,29 @@ class ReaderTests(unittest.TestCase):
         self.addCleanup(self.reader.close)
         self.enterContext(patch.object(sync, "CrossInk", self.reader.client))
 
+    def test_reader_folder_case(self):
+        self.reader.files.update({"/BOOKS": None, "/BOOKS/a": None})
+        s.ingest(fixture("A title"), "test")
+        sync.run_session("scan", HOST)
+        with patch.object(crossink.CrossInk, "mkdir", side_effect=AssertionError):
+            sync.run_session("send")
+            sync.run_session("send")
+        self.assertEqual(len(self.reader.uploads), 1)
+        self.assertTrue(self.reader.uploads[0].startswith("/BOOKS/a/"))
+
+    def test_reader_mkdir_errors(self):
+        dev = self.reader.client()
+        self.reader.files["/BOOKS"] = None
+        self.assertEqual(dev.mkdir("/", "Books"), "BOOKS")
+        with patch.object(dev, "files", return_value={}):
+            with self.assertRaisesRegex(ValueError, "missing from the reader listing"):
+                dev.mkdir("/", "Books")
+        self.reader.files["/BOOKS"] = b"file"
+        with self.assertRaisesRegex(ValueError, "file occupies"):
+            dev.mkdir("/", "Books")
+        with self.assertRaisesRegex(ValueError, "/book .*400.*Invalid folder name"):
+            dev.mkdir("/", "book")
+
     def test_delete_reader_copy(self):
         book = s.ingest(fixture(), "test")
         sync.run_session("scan", HOST)
