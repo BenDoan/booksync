@@ -12,7 +12,15 @@ Use Python 3.11+ with venv and SQLite FTS5, Bash, and Node.js 22.12+ with npm. O
 
 The script creates a virtual environment, installs locked dependencies, builds the frontend and starts the app on all IPv4 interfaces (`0.0.0.0:8090`). The first build requires internet access. Subsequent launches check input hashes. Run one instance per data directory so there is a single owner of device and lookup queues.
 
-Use **Add books** or drop one or more EPUBs onto the page. Open a cover to read chapters, download the managed EPUB or edit its metadata. The browser reader displays text and local raster images with simplified formatting. Scripts, external content and publisher styles are excluded. Reading state is outside this version's scope. Page counts use EPUB page lists or page break markers. The ≈ symbol marks estimates based on 250 words per page. BookSync caches the count when you open the book. Use the trash icon on a list row, including in duplicate groups, or choose **Delete book** in book details. Check the file path before confirming. Deletion requires confirmation and permanently removes the library EPUB and its history. Copies on readers remain available.
+Use **Add books** or drop one or more EPUBs onto the page. Open a cover to read chapters, download the managed EPUB or edit its metadata. The browser reader displays text and local raster images with simplified formatting. Scripts, external content and publisher styles are excluded. BookSync does not track your page position. Page counts use EPUB page lists or page break markers. The ≈ symbol marks estimates based on 250 words per page. BookSync caches the count when you open the book. Use the trash icon on a list row, including in duplicate groups, or choose **Delete book** in book details. Check the file path before confirming. Deletion requires confirmation and permanently removes the library EPUB and its history. Copies on readers remain available.
+
+## Genres and reading status
+
+Use the genre and read status filters together with library search. Both filters stay in the URL. In duplicate groups, BookSync shows the entire group when a member matches.
+
+- Open a book and edit **Genres**. Separate genres with semicolons, as in `Travel; Memoir`. BookSync saves each genre as an EPUB subject. It reads existing subject tags on the first launch after upgrading and on import. Open Library lookups suggest genres or, if unavailable, subjects for review.
+- Choose **Mark as read** or **Mark as unread** in book details. All books start unread. Opening a book leaves its status unchanged. Reading status is personal to this library and does not change EPUBs or sync to the reader.
+- Use **Bulk update** to mark selected books read or unread immediately. **Edit selected** lets you edit genres for individual books before saving.
 
 ## Debian service
 
@@ -47,7 +55,7 @@ The URL tracks the active tab, library health filter and sync preview group. Boo
 ## Storage and metadata
 
 - Back up the data directory while the service is stopped. The `library/Author/Title/Title.epub` files are portable. A short ID resolves name collisions. Metadata edits replace the file after validation. There is no archive of originals.
-- Keep `index.sqlite` for identity, provenance, jobs and sync decisions. Keep `covers/` for thumbnails. The `copies/` cache can be regenerated. Manage files through BookSync. External filesystem changes are not watched.
+- Keep `index.sqlite` for identity, reading status, provenance, jobs and sync decisions. Keep `covers/` for thumbnails. The `copies/` cache can be regenerated. Manage files through BookSync. External filesystem changes are not watched.
 - Library uploads skip exact file matches and books with the same title and author, even across editions. Matching ignores case and repeated whitespace. Missing metadata and unknown authors fall back to file matching. Skipped uploads leave the existing EPUB and its metadata intact.
 - **Library health → Title capitalization** suggests English title case for English titles and titles with an unknown language. Both “The Soul of a New Machine” and “The Soul Of A New Machine” pass this check. Review intentional spellings before saving. Choose **Use title case** on an individual book or **Bulk update → Review title case** for a selection. This check runs locally.
 - **Library health → Possible duplicates** groups books by shared valid ISBN or matching title and author. Search keeps the entire matching group visible. A book can appear in multiple groups, but the book count includes it only once. Open a book to review its metadata before deciding whether to edit or delete it.

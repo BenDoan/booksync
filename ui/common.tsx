@@ -16,6 +16,8 @@ export function diskSize(bytes: number) {
 }
 
 export type Volume = {
+  has_read: number;
+  genres: string;
   id: string;
   title: string;
   author: string;

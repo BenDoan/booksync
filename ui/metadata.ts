@@ -6,6 +6,7 @@ export const names = [
   "language",
   "publisher",
   "date",
+  "genres",
   "description",
 ] as const;
 export type Fields = Record<(typeof names)[number], string>;

@@ -144,8 +144,30 @@ def books(
     page: int = 0,
     sort: str = "recent",
     grouped: bool = False,
+    genre: str = "",
+    status: str = "",
 ):
-    return s.listing(q, scope, page, sort, grouped)
+    return s.listing(q, scope, page, sort, grouped, genre, status)
+
+
+@app.get("/api/genres")
+def genre_options():
+    return s.genre_options()
+
+
+@app.post("/api/reading-status")
+def reading_status(payload: dict):
+    ids = payload.get("ids")
+    read = payload.get("read")
+    if (
+        not isinstance(ids, list)
+        or not ids
+        or not all(isinstance(i, str) for i in ids)
+        or not isinstance(read, bool)
+    ):
+        raise ValueError("Expected book IDs and a read status")
+    s.set_read(ids, read)
+    return {"read": read}
 
 
 @app.post("/api/books")

@@ -162,7 +162,12 @@ export function EditFields({
             ) : k === "description" ? (
               <textarea {...props} />
             ) : (
-              <input {...props} />
+              <input
+                {...props}
+                placeholder={
+                  k === "genres" ? "Separate genres with semicolons" : undefined
+                }
+              />
             )}
           </div>
         );

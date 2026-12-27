@@ -8,6 +8,8 @@ import threading
 import time
 import unicodedata
 import uuid
+import zipfile
+import logging
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -20,6 +22,8 @@ from .epub import (
     image,
     isbn,
     safe,
+    package,
+    subjects,
 )
 
 from .normalize import NORMALIZERS, suggested_title
@@ -32,6 +36,12 @@ lock = threading.RLock()
 def db():
     conn = sqlite3.connect(ROOT / "index.sqlite", timeout=20)
     conn.row_factory = sqlite3.Row
+    conn.create_function(
+        "has_genre",
+        2,
+        lambda tags, genre: genre in tags.casefold().split("; "),
+        deterministic=True,
+    )
     conn.create_function("suggested_title", 2, suggested_title, deterministic=True)
     try:
         with conn:
@@ -99,6 +109,41 @@ def init():
                 "update books set title_author=title_author_key(title,author) where invalid=''"
             )
         c.execute("create index if not exists by_title_author on books(title_author)")
+        columns = {row["name"] for row in c.execute("pragma table_info(books)")}
+        if "has_read" not in columns:
+            c.execute(
+                "alter table books add column has_read integer not null default 0"
+            )
+        if "genres" not in columns:
+            # Read only the package metadata once, without loading whole EPUBs.
+            if not c.in_transaction:
+                c.execute("begin")
+            c.execute("alter table books add column genres text not null default ''")
+            for row in c.execute(
+                "select id,path,added from books where invalid=''"
+            ).fetchall():
+                try:
+                    with zipfile.ZipFile(ROOT / row["path"]) as z:
+                        tags = subjects(package(z)[1].find("{*}metadata"))
+                except (
+                    OSError,
+                    ValueError,
+                    KeyError,
+                    AttributeError,
+                    SyntaxError,
+                    zipfile.BadZipFile,
+                    RuntimeError,
+                ):
+                    logging.getLogger(__name__).warning(
+                        "Cannot read genres from %s", row["path"]
+                    )
+                    continue
+                if tags:
+                    c.execute("update books set genres=? where id=?", (tags, row["id"]))
+                    c.execute(
+                        "insert into history values(?, 'genres', ?, '', 'EPUB', '', ?)",
+                        (row["id"], tags, row["added"]),
+                    )
         activate_copies(c, copy_version())
 
 
@@ -347,8 +392,8 @@ def _ingest(data, filename, old, sources, *, match_metadata):
             ),
         )
         c.execute(
-            """insert or replace into books(id,title,author,isbn,publisher,language,date,description,path,hash,added,chapters,cover,sample,invalid,isbn_ok,title_author)
-        values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            """insert or replace into books(id,title,author,isbn,publisher,language,date,description,genres,path,hash,added,chapters,cover,sample,invalid,isbn_ok,title_author,has_read)
+        values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 id,
                 *[fields[k] for k in FIELDS],
@@ -361,6 +406,7 @@ def _ingest(data, filename, old, sources, *, match_metadata):
                 error,
                 bool(isbn(fields["isbn"])),
                 key,
+                old["has_read"] if old else 0,
             ),
         )
         if not error:
@@ -414,7 +460,7 @@ def duplicate_groups(c, where, args, order, page):
     # Search selects groups, but never hides the other members of a match.
     rows = c.execute(
         f"""
-        select id,title,author,cover,invalid,isbn,isbn_ok,copy,path,publisher,date,
+        select id,title,author,cover,invalid,isbn,isbn_ok,copy,genres,has_read,path,publisher,date,
                min(id) over (partition by title collate nocase, author collate nocase) as pair,
                ({where}) as hit
         from books where {FILTERS["duplicates"]} order by {order},id
@@ -458,12 +504,38 @@ def duplicate_groups(c, where, args, order, page):
     )
 
 
-def listing(query="", scope="", page=0, sort="recent", grouped=False):
+def genre_options():
+    with db() as c:
+        tags = {}
+        for row in c.execute("select distinct genres from books where genres<>''"):
+            for name in row[0].split("; "):
+                tags.setdefault(name.casefold(), name)
+    return sorted(tags.values(), key=str.casefold)
+
+
+def set_read(ids, read):
+    with lock, db() as c:
+        for id in set(ids):
+            if not c.execute(
+                "update books set has_read=? where id=?", (read, id)
+            ).rowcount:
+                raise ValueError("Book not found. Refresh your selection.")
+
+
+def listing(
+    query="", scope="", page=0, sort="recent", grouped=False, genre="", status=""
+):
     import re
 
     grouped = grouped and scope == "duplicates"
     where = "1" if grouped else FILTERS.get(scope, "1")
     args = []
+    if genre:
+        where += " and has_genre(genres, ?)"
+        args.append(genre.casefold())
+    if status in ("read", "unread"):
+        where += " and has_read=?"
+        args.append(status == "read")
     words = re.findall(r"\w+", isbn(query) or query)[:12]
     if words:
         where += " and id in (select id from search where search match ?)"
@@ -478,7 +550,7 @@ def listing(query="", scope="", page=0, sort="recent", grouped=False):
             0
         ]
         rows = c.execute(
-            f"select id,title,author,cover,invalid,isbn,isbn_ok,copy from books where {where} order by {order},id limit 48 offset ?",
+            f"select id,title,author,cover,invalid,isbn,isbn_ok,copy,genres,has_read from books where {where} order by {order},id limit 48 offset ?",
             [*args, page * 48],
         )
         return {"total": total, "books": [dict(r) for r in rows]}

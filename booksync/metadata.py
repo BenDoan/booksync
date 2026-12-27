@@ -16,7 +16,7 @@ import httpx
 
 from . import store as s
 from .epub import image, isbn
-from .normalize import language, publication_date
+from .normalize import language, publication_date, genres
 
 BASE = "https://openlibrary.org"
 COVERS = "https://covers.openlibrary.org"
@@ -365,6 +365,9 @@ def lookup(raw):
             if author:
                 authors.append(json.loads(author).get("name", ""))
     desc = item.get("description", "")
+    tags = item.get("genres") or item.get("subjects") or []
+    if isinstance(tags, str):
+        tags = [tags]
     fields = dict(
         title=item.get("title", ""),
         isbn=code,
@@ -373,6 +376,7 @@ def lookup(raw):
         date=publication_date(item.get("publish_date")),
         description=desc.get("value", "") if isinstance(desc, dict) else desc,
         language=languages(item),
+        genres=genres("; ".join(v for v in tags if isinstance(v, str))),
     )
     cid = cover_id(item)
     cover = (
