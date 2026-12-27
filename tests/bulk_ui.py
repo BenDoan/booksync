@@ -13,7 +13,7 @@ from unittest.mock import patch
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
 
-from booksync import crossink, metadata, store, sync
+from booksync import crossink, genre_queue, metadata, store, sync
 from booksync.app import app
 from booksync.epub import Book
 from tests.mock_reader import HOST, MockReader
@@ -74,9 +74,60 @@ def exercise(url, reader):
         expect(notice).to_have_count(0)
         expect(page.locator(".volume")).to_have_count(4)
         expect(page.get_by_role("heading", name="Library", exact=True)).to_be_visible()
+        page.locator(".volume").filter(has_text="Second").click()
+        page.get_by_label("genres", exact=True).fill("Adventure; Travel")
+        page.get_by_role("button", name="Mark as read").click()
+        expect(page.get_by_role("button", name="Mark as unread")).to_be_visible()
+        page.get_by_text("Save changes", exact=True).click()
+        expect(page.get_by_role("dialog")).to_have_count(0)
+        genre = page.get_by_label("Genre", exact=True)
+        status = page.get_by_label("Read status")
+        genre.select_option("Travel")
+        status.select_option("read")
+        page.reload()
+        expect(genre).to_have_value("Travel")
+        expect(page.locator(".volume")).to_have_count(1)
+        expect(page.locator(".volume")).to_contain_text("Second")
+        expect(page.locator(".read-mark")).to_be_visible()
+        page.get_by_role("button", name="Bulk update", exact=True).click()
+        expect(page.locator(".batch-book")).to_have_count(1)
+        page.get_by_text("Select all", exact=True).click()
+        page.get_by_role("button", name="Mark as unread").click()
+        expect(page.get_by_role("dialog")).to_have_count(0)
+        expect(page.get_by_text("No books match this filter.")).to_be_visible()
+        status.select_option("unread")
+        expect(page.locator(".volume")).to_have_count(1)
+        expect(page.locator(".read-mark")).to_have_count(0)
         page.get_by_text("Library health", exact=True).click()
         expect(page).to_have_url(url + "/?tab=health")
         page.reload()
+        expect(page.get_by_text("Missing genres", exact=True)).to_be_visible()
+        with patch.object(genre_queue, "lookup", return_value=None) as lookup_genres:
+            page.get_by_text("Fetch missing genres", exact=True).click()
+            expect(page.get_by_label("Genre lookup progress")).to_be_visible()
+            page.get_by_text("Cancel lookup", exact=True).click()
+            expect(page.get_by_text("Lookup stopped", exact=False)).to_be_visible()
+            lookup_genres.return_value = (
+                "Mystery",
+                "Detective fiction",
+                "https://openlibrary.org/works/OL12W.json",
+            )
+            with page.expect_response(
+                lambda r: (
+                    r.url.endswith("/api/genre-fetch") and r.request.method == "POST"
+                )
+            ):
+                page.get_by_text("Fetch missing genres", exact=True).click()
+            page.reload()
+            page.get_by_text("Review results", exact=True).click(timeout=12000)
+            expect(page.get_by_label("Genres for Second")).to_have_count(0)
+            expect(page.get_by_label("Genres for Third")).to_have_value("Mystery")
+            assert not store.get(ids["Third"])["genres"]
+            page.get_by_label("Genres for Third").fill("Mystery; Crime")
+            page.get_by_text("Save genres (3)", exact=True).click()
+            expect(page.get_by_role("dialog")).to_have_count(0)
+            assert store.get(ids["Third"])["genres"] == "Mystery; Crime"
+            assert store.get(ids["Second"])["genres"] == "Adventure; Travel"
         storage = page.get_by_role("region", name="Size on disk")
         expect(storage.get_by_text("Library EPUBs", exact=False)).to_be_visible()
         expect(storage).to_contain_text("Reader copies")

@@ -17,6 +17,7 @@ import httpx
 from . import store as s
 from .epub import image, isbn
 from .normalize import language, publication_date
+from .genres import classify, headings
 
 BASE = "https://openlibrary.org"
 COVERS = "https://covers.openlibrary.org"
@@ -337,6 +338,29 @@ def editions(work, page=1):
     return dict(editions=options[end - 20 : end], more=len(options) > end)
 
 
+def genre_match(item, url):
+    raw = headings(item)
+    labels = classify(raw)
+    if labels not in ("", "Fiction", "Nonfiction"):
+        return labels, raw, url
+    for ref in item.get("works") or []:
+        key = ref.get("key", "") if isinstance(ref, dict) else ""
+        if not re.fullmatch(r"/works/OL[0-9]+W", key):
+            continue
+        work_url = BASE + key + ".json"
+        data = cached(work_url)
+        if data is None:
+            return None
+        if data:
+            work_raw = headings(json.loads(data))
+            combined = "; ".join(filter(None, [raw, work_raw]))
+            if classify(work_raw):
+                return classify(combined), combined, work_url
+            raw = combined
+        break
+    return labels, raw, url
+
+
 def lookup(raw):
     # Keep an explicit edition ID through preview, cover retrieval and save.
     edition = re.fullmatch(r"OL[0-9]+M", raw)
@@ -365,6 +389,14 @@ def lookup(raw):
             if author:
                 authors.append(json.loads(author).get("name", ""))
     desc = item.get("description", "")
+    try:
+        match = genre_match(item, url)
+    except ValueError:
+        # A failed work lookup must not hide the available edition metadata.
+        match = classify(headings(item)), headings(item), url
+    if match is None:
+        return {"pending": True}
+    labels, subjects, genre_url = match
     fields = dict(
         title=item.get("title", ""),
         isbn=code,
@@ -373,6 +405,7 @@ def lookup(raw):
         date=publication_date(item.get("publish_date")),
         description=desc.get("value", "") if isinstance(desc, dict) else desc,
         language=languages(item),
+        genres=labels,
     )
     cid = cover_id(item)
     cover = (
@@ -395,6 +428,8 @@ def lookup(raw):
     return dict(
         fields={k: v for k, v in fields.items() if v},
         url=url,
+        subjects=subjects,
+        genre_url=genre_url,
         cover=cover if pic else "",
         cover_status=cover_status,
         cover_error=cover_error,

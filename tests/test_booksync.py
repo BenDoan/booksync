@@ -446,6 +446,77 @@ class Storage(unittest.TestCase):
             Book(saved.rewrite({"language": "eng"})).fields["language"], "en"
         )
 
+    def test_genres_and_read_status(self):
+        data = Book(fixture()).rewrite(
+            {"genres": "Travel; Fiction, historical; TRAVEL"}
+        )
+        id = s.ingest(data, "test")
+        other = s.ingest(fixture("Second"), "other")
+        with TestClient(app) as api:
+            self.assertEqual(
+                api.get("/api/genres").json(), ["Historical Fiction", "Travel"]
+            )
+            self.assertEqual(s.listing(genre="fiction")["total"], 0)
+            self.assertEqual(s.listing(genre="travel", status="unread")["total"], 1)
+            self.assertEqual(s.listing(status="read")["total"], 0)
+            api.post(
+                "/api/reading-status", json={"ids": [id, other], "read": True}
+            ).raise_for_status()
+            self.assertEqual(s.listing(status="read")["total"], 2)
+            self.assertEqual(s.get(id)["hash"], sync.digest(data))
+            self.assertEqual(
+                api.get("/api/books?q=Island&genre=travel&status=read").json()["total"],
+                1,
+            )
+            result = (
+                api.patch(
+                    "/api/books/" + id,
+                    json={
+                        "hash": s.get(id)["hash"],
+                        "fields": {"genres": "Memoir; Outdoors"},
+                    },
+                )
+                .raise_for_status()
+                .json()
+            )
+            self.assertTrue(result["has_read"])
+            path = s.ROOT / result["path"]
+            self.assertEqual(
+                Book(path.read_bytes()).fields["genres"], "Memoir; Outdoors"
+            )
+            self.assertEqual(s.genre_options(), ["Memoir", "Outdoors"])
+            self.assertEqual(
+                api.post(
+                    "/api/reading-status", json={"ids": [id, "missing"], "read": False}
+                ).status_code,
+                400,
+            )
+            self.assertTrue(s.get(id)["has_read"])
+            api.patch(
+                "/api/books/" + id,
+                json={"hash": result["hash"], "fields": {"genres": ""}},
+            ).raise_for_status()
+            self.assertFalse(Book(path.read_bytes()).nodes["genres"])
+        s.init()
+        self.assertEqual(s.listing(status="read")["total"], 2)
+
+    def test_genre_backfill(self):
+        data = Book(fixture()).rewrite({"genres": "Science; History"})
+        id = s.ingest(data, "existing")
+        with s.db() as c:
+            c.execute("alter table books drop column genres")
+            c.execute("alter table books drop column has_read")
+            c.execute("delete from history where field in ('genres','subjects')")
+        s.init()
+        s.init()
+        b = s.detail(id)
+        self.assertFalse(b["has_read"])
+        self.assertEqual(b["genres"], "Science; History")
+        self.assertEqual(
+            [h["source"] for h in b["history"] if h["field"] == "genres"], ["EPUB"]
+        )
+        self.assertEqual((s.ROOT / b["path"]).read_bytes(), data)
+
     def test_title_capitalization(self):
         for original, expected in [
             ("A walk in the park", "A Walk in the Park"),
@@ -716,7 +787,11 @@ class Storage(unittest.TestCase):
                 return httpx.Response(200, json={"name": "Herbert"}, request=req)
             return httpx.Response(
                 200,
-                json={"title": "Dune", "authors": [{"key": "/authors/OL123A"}]},
+                json={
+                    "title": "Dune",
+                    "authors": [{"key": "/authors/OL123A"}],
+                    "subjects": ["Science fiction", "Adventure"],
+                },
                 request=req,
             )
 
@@ -732,6 +807,7 @@ class Storage(unittest.TestCase):
                 metadata.tick()
                 result = metadata.lookup(code)
             self.assertEqual(result["fields"]["author"], "Herbert")
+            self.assertEqual(result["fields"]["genres"], "Science Fiction; Adventure")
             self.assertTrue(result["cover"])
             self.assertGreater(s.setting("next_request"), time.time() + 2)
             self.assertEqual(result, metadata.lookup(code))

@@ -12,10 +12,19 @@ from lxml import etree as ET
 from lxml import html
 from PIL import Image, ImageOps
 
-from .normalize import NORMALIZERS
+from .normalize import NORMALIZERS, genres
 
 DC = "{http://purl.org/dc/elements/1.1/}"
-FIELDS = ("title", "author", "isbn", "publisher", "language", "date", "description")
+FIELDS = (
+    "title",
+    "author",
+    "isbn",
+    "publisher",
+    "language",
+    "date",
+    "description",
+    "genres",
+)
 VERSION = "balanced-1"
 X3_VERSION = "balanced-x3-1"
 IMAGE_BOUNDS = {VERSION: (480, 800), X3_VERSION: (528, 792)}
@@ -85,6 +94,16 @@ def text(node):
     return " ".join("".join(node.itertext()).split())
 
 
+def package(z):
+    root = xml(z.read("META-INF/container.xml"))
+    path = root.find(".//{*}rootfile").get("full-path")
+    return path, xml(z.read(path))
+
+
+def subjects(meta):
+    return genres("; ".join(text(n) for n in meta.findall(DC + "subject")))
+
+
 class Book:
     def __init__(self, data):
         if len(data) > LIMIT:
@@ -97,9 +116,7 @@ class Book:
             raise ValueError("Expanded EPUB too large")
         if z.read("mimetype").strip() != b"application/epub+zip":
             raise ValueError("Incorrect EPUB mimetype")
-        root = xml(z.read("META-INF/container.xml"))
-        self.path = root.find(".//{*}rootfile").get("full-path")
-        self.opf = xml(z.read(self.path))
+        self.path, self.opf = package(z)
         self.meta = self.opf.find("{*}metadata")
         self.manifest = self.opf.find("{*}manifest")
         items = {i.get("id"): i for i in self.manifest.findall("{*}item")}
@@ -112,6 +129,10 @@ class Book:
         self.fields = {}
         self.nodes = {}
         for key in FIELDS:
+            if key == "genres":
+                self.fields[key] = subjects(self.meta)
+                self.nodes[key] = self.meta.findall(DC + "subject")
+                continue
             tag = {"isbn": "identifier", "author": "creator"}.get(key, key)
             nodes = self.meta.findall(DC + tag)
             if key == "isbn":
@@ -278,15 +299,21 @@ class Book:
                 if key in updates or self.nodes[key]:
                     updates[key] = normalize(updates.get(key, self.fields[key]))
             for key, value in updates.items():
-                if key == "language":
-                    tags = value.split(", ") if value else []
+                if key in ("language", "genres"):
+                    if key == "genres":
+                        value = genres(value)
+                    tags = (
+                        value.split("; " if key == "genres" else ", ") if value else []
+                    )
                     nodes = self.nodes[key]
                     for node, tag in zip(nodes, tags):
                         node.text = tag
                     for node in nodes[len(tags) :]:
                         self.meta.remove(node)
                     for tag in tags[len(nodes) :]:
-                        ET.SubElement(self.meta, DC + key).text = tag
+                        ET.SubElement(
+                            self.meta, DC + ("subject" if key == "genres" else key)
+                        ).text = tag
                     continue
                 if key == "date" and self.nodes[key]:
                     self.nodes[key][0].text = value

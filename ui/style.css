@@ -1214,3 +1214,53 @@ button:active:not(:disabled),
 .connection-notice svg {
   flex: none;
 }
+.library-filters {
+  margin: 0 0 24px;
+}
+.library-filters select {
+  max-width: min(260px, 100%);
+}
+.library-filters button {
+  margin-left: auto;
+}
+.read-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--green);
+}
+@media (max-width: 600px) {
+  .library-filters select {
+    flex: 1 1 135px;
+  }
+}
+.genre-fetch {
+  margin: 24px 0;
+}
+.genre-fetch .between {
+  margin-bottom: 10px;
+}
+.genre-fetch progress {
+  width: 100%;
+  accent-color: var(--green);
+}
+.genre-result {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+  overflow-wrap: anywhere;
+}
+.genre-result small {
+  display: block;
+}
+.genre-result a, .genre-result details {
+  font-size: 13px;
+}
+.genre-result .row input[type="checkbox"] {
+  flex: none;
+}

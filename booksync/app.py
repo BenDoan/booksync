@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import metadata, sync
+from . import genre_queue, metadata, sync
 from . import store as s
 from .epub import FIELDS, LIMIT, Book, isbn, mime
 from .normalize import NORMALIZERS
@@ -53,6 +53,10 @@ def conversions(stop):
 
 def metadata_worker(stop):
     while not stop.wait(0.3):
+        try:
+            genre_queue.tick()
+        except Exception:
+            log.exception("Genre lookup failed")
         try:
             metadata.tick()
         except Exception:
@@ -144,8 +148,57 @@ def books(
     page: int = 0,
     sort: str = "recent",
     grouped: bool = False,
+    genre: str = "",
+    status: str = "",
 ):
-    return s.listing(q, scope, page, sort, grouped)
+    return s.listing(q, scope, page, sort, grouped, genre, status)
+
+
+@app.get("/api/genres")
+def genre_options():
+    return s.genre_options()
+
+
+@app.get("/api/genre-fetch")
+def genre_status(page: int | None = None):
+    return genre_queue.status(page)
+
+
+@app.post("/api/genre-fetch")
+def genre_action(payload: dict):
+    action = payload.get("action")
+    run = payload.get("run")
+    if action == "start":
+        genre_queue.start()
+    elif action == "cancel" and isinstance(run, str):
+        genre_queue.stop(run)
+    elif (
+        action in ("save", "dismiss")
+        and isinstance(run, str)
+        and isinstance(payload.get("id"), str)
+    ):
+        value = payload.get("genres") if action == "save" else None
+        if action == "save" and not isinstance(value, str):
+            raise ValueError("Enter a genre")
+        genre_queue.review(run, payload["id"], value)
+    else:
+        raise ValueError("Invalid genre action")
+    return {}
+
+
+@app.post("/api/reading-status")
+def reading_status(payload: dict):
+    ids = payload.get("ids")
+    read = payload.get("read")
+    if (
+        not isinstance(ids, list)
+        or not ids
+        or not all(isinstance(i, str) for i in ids)
+        or not isinstance(read, bool)
+    ):
+        raise ValueError("Expected book IDs and a read status")
+    s.set_read(ids, read)
+    return {"read": read}
 
 
 @app.post("/api/books")
@@ -250,7 +303,8 @@ def edit(id: str, payload: dict):
                 raise ValueError("Invalid ISBN checksum")
         if any(not changes.get(k, b[k]) for k in ("title", "author")):
             raise ValueError("Title and author are required")
-        sources = {}
+        sources = {"genres": ("Manual", "")} if "genres" in changes else {}
+        raw_subjects = ""
         pic = None
         if payload.get("code"):
             match = metadata.lookup(payload["code"])
@@ -262,10 +316,18 @@ def edit(id: str, payload: dict):
                     sources[k] = ("Open Library", match["cover"])
                 elif k in changes and changes[k] == match["fields"].get(k):
                     sources[k] = ("Open Library", match["url"])
+                    if k == "genres":
+                        raw_subjects = match.get("subjects", "")
+                        sources[k] = sources["subjects"] = (
+                            "Open Library",
+                            match.get("genre_url", match["url"]),
+                        )
         if not changes and not pic:
             return s.detail(id)
         data = Book((s.ROOT / b["path"]).read_bytes()).rewrite(changes, pic)
-        return s.detail(s.ingest(data, b["path"], b, sources))
+        return s.detail(
+            s.ingest(data, b["path"], b, sources, raw_subjects=raw_subjects)
+        )
 
 
 @app.get("/api/health")

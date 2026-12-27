@@ -102,6 +102,16 @@ def language(value):
     return ", ".join(dict.fromkeys(tags))
 
 
+def genres(value):
+    # Preserve commas in subject headings such as "Fiction, historical".
+    unique = {}
+    for part in (value or "").split(";"):
+        name = " ".join(part.split())
+        if name:
+            unique.setdefault(name.casefold(), name)
+    return "; ".join(unique.values())
+
+
 NORMALIZERS = {"date": publication_date, "language": language}
 
 

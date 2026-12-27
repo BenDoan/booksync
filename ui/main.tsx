@@ -1,3 +1,4 @@
+import { GenreFetch } from "./genres";
 import { useLibraryUpload } from "./upload";
 import { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -193,6 +194,7 @@ function readRoute() {
     ? tabs[key as keyof typeof tabs]
     : tabs.library;
   const group = params.get("group") || "missing";
+  const status = params.get("status");
   const scope = params.get("scope") || "";
   return {
     view,
@@ -200,11 +202,29 @@ function readRoute() {
       view === tabs.sync && Object.hasOwn(groupNames, group)
         ? (group as Group)
         : ("missing" as Group),
+    genre: view === tabs.library ? params.get("genre") || "" : "",
+    status:
+      view === tabs.library && (status === "read" || status === "unread")
+        ? status
+        : "",
     scope: view === tabs.library && Object.hasOwn(labels, scope) ? scope : "",
   };
 }
+function BookTags({ book }: { book: Volume }) {
+  return (
+    <>
+      {!!book.has_read && (
+        <span className="read-mark">
+          <CheckCircle2 size={13} /> Read
+        </span>
+      )}
+      {book.genres && <small title={book.genres}>{book.genres}</small>}
+    </>
+  );
+}
+
 function App() {
-  const [{ view, scope, group }, navigate] = useState(readRoute);
+  const [{ view, scope, group, genre, status }, navigate] = useState(readRoute);
   const [retrying, retryPending] = useState(false);
   const [q, search] = useState(""),
     [sort, order] = useState("recent"),
@@ -223,11 +243,22 @@ function App() {
   const reconnecting = useReconnecting();
   const device = useData<Device>("device", version, 1200);
   const health = useData<Health>("health", version, 5000, true);
+  const genres = useData<string[]>("genres", version);
+  function filter(key: "genre" | "status", value: string) {
+    const url = new URL(location.href);
+    if (value) url.searchParams.set(key, value);
+    else url.searchParams.delete(key);
+    history.pushState(null, "", url);
+    navigate(readRoute());
+    setPage(0);
+  }
   const data = useData<Library>(
     "books?" +
       new URLSearchParams({
         q,
         scope,
+        genre,
+        status,
         page: String(page),
         sort,
         grouped: String(scope === "duplicates"),
@@ -252,6 +283,8 @@ function App() {
     const url = new URL(location.href);
     const key = Object.entries(tabs).find(([, name]) => name === v)![0];
     url.searchParams.set("tab", key);
+    url.searchParams.delete("genre");
+    url.searchParams.delete("status");
     if (k) url.searchParams.set("scope", k);
     else url.searchParams.delete("scope");
     if (v === tabs.sync) url.searchParams.set("group", nextGroup);
@@ -461,7 +494,6 @@ function App() {
                   )}
                 </div>
                 <div className="row controls">
-                  {scope && scope !== "invalid" && bulkButton}
                   <label className="sort">
                     <ArrowUpDown />
                     <select
@@ -495,6 +527,33 @@ function App() {
                   </div>
                 </div>
               </div>
+              <div className="row library-filters">
+                <select
+                  aria-label="Genre"
+                  value={genre}
+                  onChange={(e) => filter("genre", e.target.value)}
+                >
+                  <option value="">All genres</option>
+                  {genre && !genres?.includes(genre) && (
+                    <option value={genre}>{genre}</option>
+                  )}
+                  {genres?.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Read status"
+                  value={status}
+                  onChange={(e) => filter("status", e.target.value)}
+                >
+                  <option value="">All books</option>
+                  <option value="unread">Unread</option>
+                  <option value="read">Read</option>
+                </select>
+                {scope !== "invalid" && bulkButton}
+              </div>
               {scope === "capitalization" && !!data?.total && (
                 <p>
                   Open a book to see its suggested title, or use Bulk update to
@@ -504,7 +563,7 @@ function App() {
               )}
               {data &&
                 !data.total &&
-                (!scope && !q ? (
+                (!scope && !genre && !status && !q ? (
                   <button className="empty" onClick={select}>
                     <Illustration />
                     <h2>Start your library</h2>
@@ -557,6 +616,7 @@ function App() {
                               <div>
                                 <b>{b.title}</b>
                                 <small>{b.author}</small>
+                                <BookTags book={b} />
                                 <small>
                                   {[b.publisher, b.date]
                                     .filter(Boolean)
@@ -600,6 +660,7 @@ function App() {
                         <div>
                           <b>{b.title}</b>
                           <small>{b.author}</small>
+                          <BookTags book={b} />
                           {b.invalid && (
                             <span className="warning">Invalid EPUB</span>
                           )}
@@ -667,6 +728,7 @@ function App() {
                   </button>
                 ))}
               </div>
+              <GenreFetch missing={health.missing_genres} refresh={refresh} />
               <DiskUsage version={version} open={open} />
               {!!health.jobs.length && (
                 <>
@@ -702,6 +764,8 @@ function App() {
       </div>
       {bulk && (
         <BulkUpdate
+          genre={genre}
+          status={status}
           initialScope={scope}
           initialQuery={q}
           close={() => setBulk(false)}

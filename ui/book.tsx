@@ -139,6 +139,20 @@ function Editor({
   const [fields, set] = useState<Fields>(
     Object.fromEntries(names.map((k) => [k, b[k]])) as Fields,
   );
+  const [hasRead, setRead] = useState(!!b.has_read);
+  async function toggleRead() {
+    wait("Updating…");
+    try {
+      await api("reading-status", { ids: [b.id], read: !hasRead });
+      setRead(!hasRead);
+      refresh();
+      notify(hasRead ? "Marked as unread" : "Marked as read");
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      wait("");
+    }
+  }
   const [code, lookup] = useState(b.isbn),
     [candidate, show] = useState<Proposal>(),
     [confirming, confirm] = useState(false),
@@ -209,6 +223,14 @@ function Editor({
                 Read book
               </button>
             )}
+            <button disabled={!!busy} onClick={toggleRead}>
+              {hasRead && <Check />}
+              {busy === "Updating…"
+                ? busy
+                : hasRead
+                  ? "Mark as unread"
+                  : "Mark as read"}
+            </button>
             <a
               className="btn"
               href={"/api/books/" + b.id + "/file"}
@@ -288,12 +310,21 @@ function Editor({
             ) : (
               <div className="fields">
                 {names.map((k) => (
-                  <div key={k} className={k === "description" ? "full" : ""}>
+                  <div
+                    key={k}
+                    className={
+                      k === "description" || k === "genres" ? "full" : ""
+                    }
+                  >
                     <label>
                       {k === "isbn" ? "ISBN" : k} <small>{source(k)}</small>
                       {React.createElement(
                         k === "description" ? "textarea" : "input",
                         {
+                          placeholder:
+                            k === "genres"
+                              ? "Separate genres with semicolons"
+                              : undefined,
                           value: fields[k],
                           disabled: !!busy,
                           onChange: (e: React.ChangeEvent<HTMLInputElement>) =>

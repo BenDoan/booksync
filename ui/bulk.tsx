@@ -46,11 +46,15 @@ function Editor({
 }
 
 export function BulkUpdate({
+  genre,
+  status,
   initialScope,
   initialQuery,
   close,
   refresh,
 }: {
+  genre: string;
+  status: string;
   initialScope: string;
   initialQuery: string;
   close: () => void;
@@ -65,9 +69,17 @@ export function BulkUpdate({
   const [progress, report] = useState("");
   const controller = useRef<AbortController | null>(null);
   const [revision, reload] = useState(0);
-  const [selecting, setSelecting] = useState(false);
+  const [selectionAction, setSelectionAction] = useState("");
+  const selecting = !!selectionAction;
   const pageUrl = (index: number) =>
-    "books?" + new URLSearchParams({ q: query, scope, page: String(index) });
+    "books?" +
+    new URLSearchParams({
+      q: query,
+      scope,
+      genre,
+      status,
+      page: String(index),
+    });
   const library = useData<Library>(pageUrl(page), revision);
   const books = library?.books.filter((b) => !b.invalid) ?? [];
   const eligible = books.filter((b) => b.isbn_ok);
@@ -92,8 +104,21 @@ export function BulkUpdate({
     else next.set(book.id, { book, code });
     choose(next);
   }
+  async function markRead(read: boolean) {
+    setSelectionAction(read ? "Marking as read…" : "Marking as unread…");
+    try {
+      await api("reading-status", { ids: [...choices.keys()], read });
+      refresh();
+      close();
+      notify(choices.size + (read ? " marked as read" : " marked as unread"));
+    } catch (e) {
+      notify(String(e));
+    } finally {
+      setSelectionAction("");
+    }
+  }
   async function selectAll() {
-    setSelecting(true);
+    setSelectionAction("Selecting…");
     const next = new Map(choices);
     try {
       for (let index = 0; ; index++) {
@@ -108,7 +133,7 @@ export function BulkUpdate({
     } catch (e) {
       notify("Selection unchanged. " + String(e));
     } finally {
-      setSelecting(false);
+      setSelectionAction("");
     }
   }
   function selectPage() {
@@ -207,7 +232,7 @@ export function BulkUpdate({
   }
 
   return (
-    <Modal wide busy={busy} close={close}>
+    <Modal wide busy={busy || selecting} close={close}>
       <div className="bulk">
         <h2>Bulk metadata update</h2>
         <small>
@@ -224,6 +249,11 @@ export function BulkUpdate({
               Books without an ISBN use title and author search. Choose an
               edition during review or edit the books yourself.
             </p>
+            {(genre || status) && (
+              <small>
+                Filtered by {[genre, status].filter(Boolean).join(" · ")}
+              </small>
+            )}
             <div className="row bulk-tools">
               <input
                 type="search"
@@ -261,7 +291,7 @@ export function BulkUpdate({
                 disabled={selecting || !library?.total}
                 title="Select all readable books matching these filters across every page"
               >
-                {selecting ? "Selecting…" : "Select all"}
+                {selectionAction || "Select all"}
               </button>
               <button
                 onClick={selectPage}
@@ -338,6 +368,15 @@ export function BulkUpdate({
                 </div>
               )}
               <div className="row">
+                <button disabled={!choices.size} onClick={() => markRead(true)}>
+                  Mark as read
+                </button>
+                <button
+                  disabled={!choices.size}
+                  onClick={() => markRead(false)}
+                >
+                  Mark as unread
+                </button>
                 <button
                   disabled={!choices.size}
                   onClick={() => run("edit", [...choices.values()])}
