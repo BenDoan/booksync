@@ -257,6 +257,8 @@ def exercise(url, reader):
         expect(
             group.get_by_text("First-" + extra[:8] + ".epub", exact=True)
         ).to_be_visible()
+        group.locator(".volume").first.hover()
+        expect(group.locator(".delete-book")).to_have_count(0)
         page.get_by_label("List view").click()
         group.locator(".volume").filter(has_text=extra[:8]).click()
         expect(page.get_by_label("title EPUB", exact=True)).to_have_value("First")
@@ -271,10 +273,10 @@ def exercise(url, reader):
         page.get_by_label("Remove filter").click()
         store.ingest(fixture("Disposable"), "test")
         search.fill("Disposable")
-        page.get_by_role("button", name="Delete Disposable by").click()
-        page.get_by_text("Cancel", exact=True).click()
-        expect(page.get_by_role("dialog")).to_have_count(0)
-        page.locator(".volume").filter(has_text="Disposable").first.click()
+        cover = page.locator(".volume").filter(has_text="Disposable").first
+        cover.hover()
+        expect(page.locator(".grid .delete-book")).to_have_count(0)
+        cover.click()
         page.get_by_text("Delete book", exact=True).click()
         page.get_by_text("Cancel", exact=True).click()
         page.get_by_text("Delete book", exact=True).click()

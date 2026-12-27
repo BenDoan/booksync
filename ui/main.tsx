@@ -570,14 +570,16 @@ function App() {
                                 </small>
                               </div>
                             </button>
-                            <button
-                              className="icon delete-book"
-                              title="Delete book"
-                              aria-label={`Delete ${b.title} by ${b.author}`}
-                              onClick={() => setDeleteId(b.id)}
-                            >
-                              <Trash2 />
-                            </button>
+                            {list && (
+                              <button
+                                className="icon delete-book"
+                                title="Delete book"
+                                aria-label={`Delete ${b.title} by ${b.author}`}
+                                onClick={() => setDeleteId(b.id)}
+                              >
+                                <Trash2 />
+                              </button>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -605,14 +607,16 @@ function App() {
                         {list && <small>{b.isbn}</small>}
                         {list && b.copy && <CheckCircle2 />}
                       </button>
-                      <button
-                        className="icon delete-book"
-                        title="Delete book"
-                        aria-label={`Delete ${b.title} by ${b.author}`}
-                        onClick={() => setDeleteId(b.id)}
-                      >
-                        <Trash2 />
-                      </button>
+                      {list && (
+                        <button
+                          className="icon delete-book"
+                          title="Delete book"
+                          aria-label={`Delete ${b.title} by ${b.author}`}
+                          onClick={() => setDeleteId(b.id)}
+                        >
+                          <Trash2 />
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>

@@ -1165,22 +1165,9 @@ button:active:not(:disabled),
 }
 .library-book {
   min-width: 0;
-  position: relative;
 }
 .grid .library-book .volume {
   width: 100%;
-}
-.grid .library-book .delete-book {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  background: white;
-  box-shadow: 0 1px 5px #0002;
-}
-@media (hover: hover) and (pointer: fine) {
-  .grid .library-book:not(:hover):not(:focus-within) .delete-book {
-    opacity: 0;
-  }
 }
 .list .library-book {
   display: flex;
