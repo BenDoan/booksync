@@ -1,3 +1,4 @@
+import { GenreFetch } from "./genres";
 import { useLibraryUpload } from "./upload";
 import { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -727,6 +728,7 @@ function App() {
                   </button>
                 ))}
               </div>
+              <GenreFetch missing={health.missing_genres} refresh={refresh} />
               <DiskUsage version={version} open={open} />
               {!!health.jobs.length && (
                 <>

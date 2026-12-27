@@ -454,7 +454,7 @@ class Storage(unittest.TestCase):
         other = s.ingest(fixture("Second"), "other")
         with TestClient(app) as api:
             self.assertEqual(
-                api.get("/api/genres").json(), ["Fiction, historical", "Travel"]
+                api.get("/api/genres").json(), ["Historical Fiction", "Travel"]
             )
             self.assertEqual(s.listing(genre="fiction")["total"], 0)
             self.assertEqual(s.listing(genre="travel", status="unread")["total"], 1)
@@ -506,7 +506,7 @@ class Storage(unittest.TestCase):
         with s.db() as c:
             c.execute("alter table books drop column genres")
             c.execute("alter table books drop column has_read")
-            c.execute("delete from history where field='genres'")
+            c.execute("delete from history where field in ('genres','subjects')")
         s.init()
         s.init()
         b = s.detail(id)
@@ -807,7 +807,7 @@ class Storage(unittest.TestCase):
                 metadata.tick()
                 result = metadata.lookup(code)
             self.assertEqual(result["fields"]["author"], "Herbert")
-            self.assertEqual(result["fields"]["genres"], "Science fiction; Adventure")
+            self.assertEqual(result["fields"]["genres"], "Science Fiction; Adventure")
             self.assertTrue(result["cover"])
             self.assertGreater(s.setting("next_request"), time.time() + 2)
             self.assertEqual(result, metadata.lookup(code))

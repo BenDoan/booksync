@@ -18,9 +18,16 @@ Use **Add books** or drop one or more EPUBs onto the page. Open a cover to read 
 
 Use the genre and read status filters together with library search. Both filters stay in the URL. In duplicate groups, BookSync shows the entire group when a member matches.
 
-- Open a book and edit **Genres**. Separate genres with semicolons, as in `Travel; Memoir`. BookSync saves each genre as an EPUB subject. It reads existing subject tags on the first launch after upgrading and on import. Open Library lookups suggest genres or, if unavailable, subjects for review.
+- Open a book and edit **Genres**. Separate genres with semicolons, as in `Travel; Memoir`. BookSync saves each genre as an EPUB subject. It reads existing subject tags on the first launch after upgrading and on import. BookSync groups recognized headings such as “Sci-Fi” and “Science fiction” under **Science Fiction**. Unrecognized subjects stay in metadata history. Import and upgrade leave the EPUB unchanged. You can enter custom genres manually.
 - Choose **Mark as read** or **Mark as unread** in book details. All books start unread. Opening a book leaves its status unchanged. Reading status is personal to this library and does not change EPUBs or sync to the reader.
 - Use **Bulk update** to mark selected books read or unread immediately. **Edit selected** lets you edit genres for individual books before saving.
+
+### Fill in missing genres
+
+In **Library health**, use **Missing genres** to see affected books. **Fetch missing genres** checks all valid books without genres. The server uses cached, rate-limited Open Library requests. It checks the ISBN edition first and follows its linked work when the edition has only broad or unrecognized subjects. Without a valid ISBN, BookSync requires a single matching English-language work by title and author.
+
+You can close the tab during lookup. The queue survives server restarts. **Cancel lookup** stops remaining books and keeps completed results. Open **Review results** to inspect source headings, edit suggestions and save or dismiss selections by page. Keep the tab open while saving. BookSync records the original subjects in metadata history and writes approved genres to the EPUB. Existing genres are excluded from this queue. Ordinary metadata lookups leave replacements for existing genres unchecked by default.
+
 
 ## Debian service
 

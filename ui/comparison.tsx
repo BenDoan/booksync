@@ -26,7 +26,10 @@ export function proposal(
       ? !!match.cover
       : values[k] !== undefined && values[k] !== current[k],
   );
-  return { current, source, match, edits, changes, selected: changes };
+  const selected = changes.filter(
+    (k) => k !== "genres" || !current.genres || edits.genres !== undefined,
+  );
+  return { current, source, match, edits, changes, selected };
 }
 
 // Choosing an edition explicitly replaces any typed ISBN, while keeping other edits.

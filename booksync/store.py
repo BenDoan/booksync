@@ -26,6 +26,7 @@ from .epub import (
     subjects,
 )
 
+from .genres import classify
 from .normalize import NORMALIZERS, suggested_title
 
 ROOT = Path(os.getenv("BOOKSYNC_DATA", "data")).resolve()
@@ -85,6 +86,10 @@ def init():
         create table if not exists history(id text, field text, value text, previous text, source text, url text, stamp real);
         create index if not exists by_book on history(id,stamp);
         create table if not exists jobs(kind text, ref text, status text, error text default '', primary key(kind,ref));
+        create table if not exists genre_queue(
+          id text primary key, run text, hash text, status text default 'pending',
+          suggestion text default '', raw text default '', url text default '', reason text default '');
+        create index if not exists genre_status on genre_queue(status);
         create table if not exists settings(key text primary key,value text);
         create table if not exists outgoing(device text,path text,hash text,book text,revision text,primary key(device,path));
         create table if not exists remote(device text,path text,size int,hash text,book text,revision text,decision text,info text,primary key(device,path));
@@ -139,11 +144,16 @@ def init():
                     )
                     continue
                 if tags:
-                    c.execute("update books set genres=? where id=?", (tags, row["id"]))
+                    labels = classify(tags)
                     c.execute(
-                        "insert into history values(?, 'genres', ?, '', 'EPUB', '', ?)",
-                        (row["id"], tags, row["added"]),
+                        "update books set genres=? where id=?", (labels, row["id"])
                     )
+                    for field, value in (("subjects", tags), ("genres", labels)):
+                        if value:
+                            c.execute(
+                                "insert into history values(?, ?, ?, '', 'EPUB', '', ?)",
+                                (row["id"], field, value, row["added"]),
+                            )
         activate_copies(c, copy_version())
 
 
@@ -273,7 +283,7 @@ def delete_book(id, expected_hash):
                     "update remote set book='',revision='',decision='' where book=?",
                     (id,),
                 )
-                for table in ("history", "search", "books"):
+                for table in ("genre_queue", "history", "search", "books"):
                     c.execute(f"delete from {table} where id=?", (id,))
                 c.execute("delete from pagination where hash=?", (expected_hash,))
                 c.execute("delete from copies where hash=?", (expected_hash,))
@@ -306,8 +316,10 @@ def enqueue(c, kind, ref):
     )
 
 
-def ingest(data, filename, old=None, sources=None):
-    return _ingest(data, filename, old, sources, match_metadata=False)[0]
+def ingest(data, filename, old=None, sources=None, *, raw_subjects=""):
+    return _ingest(
+        data, filename, old, sources, match_metadata=False, raw_subjects=raw_subjects
+    )[0]
 
 
 def upload(data, filename):
@@ -315,7 +327,7 @@ def upload(data, filename):
     return {**detail(id), "duplicate": duplicate}
 
 
-def _ingest(data, filename, old, sources, *, match_metadata):
+def _ingest(data, filename, old, sources, *, match_metadata, raw_subjects=""):
     sha = digest(data)
     id = old["id"] if old else uuid.uuid4().hex
     with lock, db() as c:
@@ -371,7 +383,16 @@ def _ingest(data, filename, old, sources, *, match_metadata):
             if (ROOT / path).exists() and str(path) != (old or {}).get("path"):
                 raise ValueError("Path already in use")
         now = time.time()
+        if not old:
+            raw_subjects = fields["genres"]
+            fields["genres"] = classify(raw_subjects)
+        elif "genres" not in (sources or {}) and fields["genres"] != old["genres"]:
+            # Unrelated metadata changes must not restore noisy publisher subjects.
+            if classify(fields["genres"]) == old["genres"]:
+                fields["genres"] = old["genres"]
         values = {**fields, "cover": cover}
+        if raw_subjects:
+            values["subjects"] = raw_subjects
         for k, v in values.items():
             prev = (old or {}).get(k, "")
             if v != prev:
@@ -411,6 +432,8 @@ def _ingest(data, filename, old, sources, *, match_metadata):
         )
         if not error:
             enqueue(c, "convert", id)
+        if fields["genres"]:
+            c.execute("update genre_queue set status='resolved' where id=?", (id,))
         atomic(ROOT / path, data)
         c.commit()
         if old and old["path"] != str(path):
@@ -445,6 +468,7 @@ def convert(id):
 
 
 FILTERS = {
+    "missing_genres": "invalid='' and genres=''",
     "capitalization": "invalid='' and suggested_title(title,language) is not null",
     "invalid": "invalid<>''",
     "covers": "invalid='' and cover=''",

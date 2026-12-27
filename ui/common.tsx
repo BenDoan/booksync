@@ -69,6 +69,7 @@ export const when = (time?: number) =>
 export const labels: Record<string, string> = {
   invalid: "Invalid EPUBs",
   covers: "Missing covers",
+  missing_genres: "Missing genres",
   isbn: "Missing or invalid ISBNs",
   capitalization: "Title capitalization",
   duplicates: "Possible duplicates",
