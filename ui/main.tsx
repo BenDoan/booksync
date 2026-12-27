@@ -210,16 +210,12 @@ function readRoute() {
     scope: view === tabs.library && Object.hasOwn(labels, scope) ? scope : "",
   };
 }
-function BookTags({ book }: { book: Volume }) {
+function ReadMark({ book }: { book: Volume }) {
+  if (!book.has_read) return null;
   return (
-    <>
-      {!!book.has_read && (
-        <span className="read-mark">
-          <CheckCircle2 size={13} /> Read
-        </span>
-      )}
-      {book.genres && <small title={book.genres}>{book.genres}</small>}
-    </>
+    <span className="read-mark">
+      <CheckCircle2 size={13} /> Read
+    </span>
   );
 }
 
@@ -616,7 +612,7 @@ function App() {
                               <div>
                                 <b>{b.title}</b>
                                 <small>{b.author}</small>
-                                <BookTags book={b} />
+                                <ReadMark book={b} />
                                 <small>
                                   {[b.publisher, b.date]
                                     .filter(Boolean)
@@ -660,7 +656,7 @@ function App() {
                         <div>
                           <b>{b.title}</b>
                           <small>{b.author}</small>
-                          <BookTags book={b} />
+                          <ReadMark book={b} />
                           {b.invalid && (
                             <span className="warning">Invalid EPUB</span>
                           )}
