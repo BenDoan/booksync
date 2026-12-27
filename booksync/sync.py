@@ -202,14 +202,11 @@ def filename_key(name):
     ).strip()
 
 
-def destination(book, update=False, *, version=None):
+def destination(book, update=False):
     # Keep verification listings small on the reader even for a large library.
     title = safe(book["title"])
     initial = title[0].upper() if title[0].isalpha() else "_"
     suffix = "-" + book["hash"][:8] if update else ""
-    if update and version == s.VERSION:
-        # Never collide with an earlier conversion of the same library revision.
-        suffix += "-v2"
     return f"/Books/{initial}/{title} - {book['id'][:8]}{suffix}.epub"
 
 
@@ -270,16 +267,6 @@ def preview():
         hashes = dict(
             c.execute("select v.copy,b.id from copies v join books b on b.hash=v.hash")
         )
-        legacy = (
-            {
-                row[0]
-                for row in c.execute(
-                    "select copy from copies where version='balanced-1'"
-                )
-            }
-            if s.copy_version(scan_info) == s.VERSION
-            else set()
-        )
     by_name = defaultdict(set)
     by_author = defaultdict(set)
     for b in books.values():
@@ -295,9 +282,6 @@ def preview():
             PurePosixPath(b["path"] or "").stem,
             PurePosixPath(destination(b)).stem,
             PurePosixPath(destination(b, True)).stem if b["hash"] else "",
-            PurePosixPath(destination(b, True, version=s.VERSION)).stem
-            if b["hash"]
-            else "",
             f"{author} - {title}",
             f"{title} - {author}",
         ):
@@ -316,12 +300,12 @@ def preview():
     # When an update was sent alongside the old book, prefer the current revision.
     def stale(entry):
         local = books.get(entry["book"])
-        if not local or not entry["revision"]:
-            return False
-        if entry["hash"] and entry["hash"] in (local["hash"], local["copy"]):
-            return False
-        return entry["revision"] != local["hash"] or (
-            entry["decision"] in ("", "sent") and entry["hash"] in legacy
+        return bool(
+            local
+            and entry["revision"] != local["hash"]
+            and (
+                not entry["hash"] or entry["hash"] not in (local["hash"], local["copy"])
+            )
         )
 
     for r in sorted(remote.values(), key=stale):
@@ -340,7 +324,13 @@ def preview():
         id = r["book"]
         if id in books:
             b = books[id]
-            kind = "outdated" if stale(r) else "unchanged"
+            kind = (
+                "unchanged"
+                if not r["revision"]
+                or r["revision"] == b["hash"]
+                or (r["hash"] and r["hash"] in (b["hash"], b["copy"]))
+                else "outdated"
+            )
             if id in present:
                 kind = "conflict"
             result[kind].append(
@@ -509,7 +499,7 @@ def run_session(command, host="", update="", stop=None):
                         s.convert(id)
                         book = s.get(id)
                     data = s.copy_path(book, version).read_bytes()
-                path = destination(book, update=job != kind, version=version)
+                path = destination(book, update=job != kind)
                 folder = path.rsplit("/", 1)[0]
                 for directory in ("/Books", folder):
                     if directory not in paths:

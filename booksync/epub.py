@@ -16,7 +16,7 @@ from .normalize import NORMALIZERS
 
 DC = "{http://purl.org/dc/elements/1.1/}"
 FIELDS = ("title", "author", "isbn", "publisher", "language", "date", "description")
-VERSION = "balanced-2"
+VERSION = "balanced-1"
 X3_VERSION = "balanced-x3-1"
 IMAGE_BOUNDS = {VERSION: (480, 800), X3_VERSION: (528, 792)}
 LIMIT = 256 * 1024 * 1024
@@ -60,7 +60,7 @@ def resolve(base, href):
     )
 
 
-def image(data, size=None, gray=False, *, reader_format=None):
+def image(data, size=None, gray=False):
     with Image.open(io.BytesIO(data)) as src:
         if src.width * src.height > 40_000_000:
             raise ValueError("Image exceeds 40 megapixels")
@@ -73,19 +73,7 @@ def image(data, size=None, gray=False, *, reader_format=None):
         if gray:
             im = im.convert("LA" if alpha else "L")
         out = io.BytesIO()
-        if reader_format:
-            # Keep the decoder selected by the file extension in sync with the bytes.
-            # Use standard three-component baseline JPEG or non-interlaced RGB(A) PNG.
-            if reader_format == "JPEG" and alpha:
-                background = Image.new("RGB", im.size, "white")
-                background.paste(im.convert("RGB"), mask=im.getchannel("A"))
-                im = background
-            else:
-                im = im.convert("RGBA" if alpha else "RGB")
-            im.info.clear()
-            im.save(out, reader_format, quality=85, progressive=False)
-        else:
-            im.save(out, "PNG" if alpha or kind == "PNG" else "JPEG", quality=85)
+        im.save(out, "PNG" if alpha or kind == "PNG" else "JPEG", quality=85)
         return out.getvalue()
 
 
@@ -377,14 +365,6 @@ class Book:
                     replacements[path] if path in replacements else self.zip.read(path)
                 )
                 if optimize and path.lower().endswith((".jpg", ".jpeg", ".png")):
-                    if version == VERSION:
-                        fmt = "PNG" if path.lower().endswith(".png") else "JPEG"
-                        data = image(
-                            data, IMAGE_BOUNDS[version], True, reader_format=fmt
-                        )
-                        # A compressed raster needs no second ZIP decompression step.
-                        out.writestr(path, data, compress_type=zipfile.ZIP_STORED)
-                        continue
                     data = image(data, IMAGE_BOUNDS[version], True)
                 out.writestr(path, data)
         result = buf.getvalue()
