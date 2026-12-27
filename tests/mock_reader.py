@@ -41,10 +41,10 @@ class MockReader:
             def log_message(self, *a):
                 pass
 
-            def respond(self, data):
+            def respond(self, data, status=200):
                 if not isinstance(data, bytes):
                     data = json.dumps(data).encode()
-                self.send_response(200)
+                self.send_response(status)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -105,9 +105,14 @@ class MockReader:
                 fields = parse_qs(
                     self.rfile.read(int(self.headers["Content-Length"])).decode()
                 )
-                reader.files[
-                    str(PurePosixPath(fields["path"][0]) / fields["name"][0])
-                ] = None
+                folder = str(PurePosixPath(fields["path"][0]) / fields["name"][0])
+                if any(p.casefold() == folder.casefold() for p in reader.files):
+                    self.respond(b"Folder already exists", 400)
+                    return
+                if fields["name"][0] == "book":
+                    self.respond(b"Invalid folder name", 400)
+                    return
+                reader.files[folder] = None
                 self.respond({})
 
         self.http = ThreadingHTTPServer((HOST, http_port), Handler)

@@ -88,6 +88,7 @@ def exercise(url, reader):
         expect(genre).to_have_value("Travel")
         expect(page.locator(".volume")).to_have_count(1)
         expect(page.locator(".volume")).to_contain_text("Second")
+        expect(page.locator(".volume")).not_to_contain_text("Travel")
         expect(page.locator(".read-mark")).to_be_visible()
         page.get_by_role("button", name="Bulk update", exact=True).click()
         expect(page.locator(".batch-book")).to_have_count(1)
