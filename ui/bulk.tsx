@@ -48,6 +48,7 @@ function Editor({
 export function BulkUpdate({
   genre,
   status,
+  starred,
   initialScope,
   initialQuery,
   close,
@@ -55,6 +56,7 @@ export function BulkUpdate({
 }: {
   genre: string;
   status: string;
+  starred: boolean;
   initialScope: string;
   initialQuery: string;
   close: () => void;
@@ -78,6 +80,7 @@ export function BulkUpdate({
       scope,
       genre,
       status,
+      starred: String(starred),
       page: String(index),
     });
   const library = useData<Library>(pageUrl(page), revision);
@@ -104,13 +107,24 @@ export function BulkUpdate({
     else next.set(book.id, { book, code });
     choose(next);
   }
-  async function markRead(read: boolean) {
-    setSelectionAction(read ? "Marking as read…" : "Marking as unread…");
+  async function mark(field: "read" | "starred", value: boolean) {
+    const label =
+      field === "starred"
+        ? value
+          ? "starred"
+          : "unstarred"
+        : value
+          ? "marked as read"
+          : "marked as unread";
+    setSelectionAction("Updating…");
     try {
-      await api("reading-status", { ids: [...choices.keys()], read });
+      await api(field === "read" ? "reading-status" : "starred", {
+        ids: [...choices.keys()],
+        [field]: value,
+      });
       refresh();
       close();
-      notify(choices.size + (read ? " marked as read" : " marked as unread"));
+      notify(choices.size + " " + label);
     } catch (e) {
       notify(String(e));
     } finally {
@@ -249,9 +263,12 @@ export function BulkUpdate({
               Books without an ISBN use title and author search. Choose an
               edition during review or edit the books yourself.
             </p>
-            {(genre || status) && (
+            {(genre || status || starred) && (
               <small>
-                Filtered by {[genre, status].filter(Boolean).join(" · ")}
+                Filtered by{" "}
+                {[genre, status, starred && "Starred"]
+                  .filter(Boolean)
+                  .join(" · ")}
               </small>
             )}
             <div className="row bulk-tools">
@@ -368,12 +385,27 @@ export function BulkUpdate({
                 </div>
               )}
               <div className="row">
-                <button disabled={!choices.size} onClick={() => markRead(true)}>
+                <button
+                  disabled={!choices.size}
+                  onClick={() => mark("starred", true)}
+                >
+                  Star selected
+                </button>
+                <button
+                  disabled={!choices.size}
+                  onClick={() => mark("starred", false)}
+                >
+                  Unstar selected
+                </button>
+                <button
+                  disabled={!choices.size}
+                  onClick={() => mark("read", true)}
+                >
                   Mark as read
                 </button>
                 <button
                   disabled={!choices.size}
-                  onClick={() => markRead(false)}
+                  onClick={() => mark("read", false)}
                 >
                   Mark as unread
                 </button>

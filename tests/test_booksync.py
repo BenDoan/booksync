@@ -501,17 +501,62 @@ class Storage(unittest.TestCase):
         s.init()
         self.assertEqual(s.listing(status="read")["total"], 2)
 
+    def test_starred_books(self):
+        first = s.ingest(fixture("First"), "first")
+        second = s.ingest(fixture("Second"), "second")
+        s.convert(first)
+        before = s.get(first)
+        path = s.ROOT / before["path"]
+        original = path.read_bytes()
+        with TestClient(app) as api:
+            self.assertEqual(s.listing(starred=True)["total"], 0)
+            api.post(
+                "/api/starred", json={"ids": [first, second], "starred": True}
+            ).raise_for_status()
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(s.get(first)["copy"], before["copy"])
+            self.assertEqual(s.listing(starred=True)["total"], 2)
+            for ids, value in [
+                ([first, "missing"], False),
+                ([first], "false"),
+                ([], False),
+            ]:
+                self.assertEqual(
+                    api.post(
+                        "/api/starred", json={"ids": ids, "starred": value}
+                    ).status_code,
+                    400,
+                )
+            self.assertTrue(s.get(first)["starred"])
+            api.post(
+                "/api/starred", json={"ids": [second], "starred": False}
+            ).raise_for_status()
+            api.patch(
+                "/api/books/" + first,
+                json={"hash": before["hash"], "fields": {"genres": "Travel"}},
+            ).raise_for_status()
+            result = api.get(
+                "/api/books?starred=true&q=First&status=unread&genre=Travel"
+            ).json()
+            self.assertEqual(result["total"], 1)
+            self.assertTrue(result["books"][0]["starred"])
+        s.init()
+        self.assertEqual(s.listing(starred=True)["total"], 1)
+        self.assertTrue(s.detail(first)["starred"])
+
     def test_genre_backfill(self):
         data = Book(fixture()).rewrite({"genres": "Science; History"})
         id = s.ingest(data, "existing")
         with s.db() as c:
             c.execute("alter table books drop column genres")
             c.execute("alter table books drop column has_read")
+            c.execute("alter table books drop column starred")
             c.execute("delete from history where field in ('genres','subjects')")
         s.init()
         s.init()
         b = s.detail(id)
         self.assertFalse(b["has_read"])
+        self.assertFalse(b["starred"])
         self.assertEqual(b["genres"], "Science; History")
         self.assertEqual(
             [h["source"] for h in b["history"] if h["field"] == "genres"], ["EPUB"]

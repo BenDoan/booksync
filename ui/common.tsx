@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { X, BookOpen, LoaderCircle } from "lucide-react";
+import { X, BookOpen, LoaderCircle, Star } from "lucide-react";
 
 export function diskSize(bytes: number) {
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
@@ -17,6 +17,7 @@ export function diskSize(bytes: number) {
 
 export type Volume = {
   has_read: number;
+  starred: number;
   genres: string;
   id: string;
   title: string;
@@ -262,5 +263,48 @@ export function Cover({
         </div>
       )}
     </div>
+  );
+}
+
+export function StarButton({
+  book,
+  refresh,
+  detail = false,
+  disabled = false,
+}: {
+  book: Volume;
+  refresh: () => void;
+  detail?: boolean;
+  disabled?: boolean;
+}) {
+  const [starred, setStarred] = useState(!!book.starred);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => setStarred(!!book.starred), [book.id, book.starred]);
+  async function toggle() {
+    setSaving(true);
+    setStarred(!starred);
+    try {
+      await api("starred", { ids: [book.id], starred: !starred });
+      refresh();
+    } catch (e) {
+      setStarred(starred);
+      notify(String(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+  const action = starred ? "Unstar" : "Star";
+  return (
+    <button
+      type="button"
+      className={detail ? "book-star" : "book-star icon"}
+      aria-label={action + " " + book.title}
+      title={action + " book"}
+      disabled={saving || disabled}
+      onClick={toggle}
+    >
+      <Star fill={starred ? "currentColor" : "none"} />
+      {detail && action}
+    </button>
   );
 }

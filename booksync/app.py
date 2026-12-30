@@ -150,8 +150,9 @@ def books(
     grouped: bool = False,
     genre: str = "",
     status: str = "",
+    starred: bool = False,
 ):
-    return s.listing(q, scope, page, sort, grouped, genre, status)
+    return s.listing(q, scope, page, sort, grouped, genre, status, starred)
 
 
 @app.get("/api/genres")
@@ -186,19 +187,31 @@ def genre_action(payload: dict):
     return {}
 
 
-@app.post("/api/reading-status")
-def reading_status(payload: dict):
+def flag_selection(payload, key):
     ids = payload.get("ids")
-    read = payload.get("read")
+    value = payload.get(key)
     if (
         not isinstance(ids, list)
         or not ids
         or not all(isinstance(i, str) for i in ids)
-        or not isinstance(read, bool)
+        or not isinstance(value, bool)
     ):
-        raise ValueError("Expected book IDs and a read status")
+        raise ValueError(f"Expected book IDs and a boolean {key} value")
+    return ids, value
+
+
+@app.post("/api/reading-status")
+def reading_status(payload: dict):
+    ids, read = flag_selection(payload, "read")
     s.set_read(ids, read)
     return {"read": read}
+
+
+@app.post("/api/starred")
+def starred_books(payload: dict):
+    ids, starred = flag_selection(payload, "starred")
+    s.set_starred(ids, starred)
+    return {"starred": starred}
 
 
 @app.post("/api/books")
