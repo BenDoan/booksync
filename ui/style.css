@@ -1284,3 +1284,41 @@ button:active:not(:disabled),
 .genre-result .row input[type="checkbox"] {
   flex: none;
 }
+
+.title-report .between {
+  margin: 0 0 20px;
+}
+.title-report ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.title-report li {
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+@media print {
+  html:has(.title-report ul) {
+    background: white;
+    color: black;
+    font: 11pt/1.4 serif;
+  }
+  .app:has(.title-report ul) {
+    > :not(.content),
+    .content > :not(main),
+    main > :not(.title-report),
+    .title-report .between {
+      display: none;
+    }
+    .content, main, .title-report, .title-report li {
+      margin: 0;
+      padding: 0;
+      border: none;
+      background: none;
+    }
+    .title-report li {
+      break-inside: avoid;
+    }
+  }
+}

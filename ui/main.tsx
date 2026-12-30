@@ -1,9 +1,11 @@
+import { Utils } from "./utils";
 import { GenreFetch } from "./genres";
 import { useLibraryUpload } from "./upload";
 import { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   LibraryBig,
+  Wrench,
   Star,
   WifiOff,
   Trash2,
@@ -187,6 +189,7 @@ const tabs = {
   library: "Library",
   health: "Library health",
   sync: "Reader sync",
+  utils: "Utils",
 } as const;
 type View = (typeof tabs)[keyof typeof tabs];
 function readRoute() {
@@ -355,6 +358,7 @@ function App() {
     [tabs.library, LibraryBig],
     [tabs.health, HeartPulse],
     [tabs.sync, Tablet],
+    [tabs.utils, Wrench],
   ] as const;
   const online = !!device?.live;
   return (
@@ -764,6 +768,7 @@ function App() {
               )}
             </>
           )}
+          {view === tabs.utils && <Utils version={version} />}
           {view === "Reader sync" && device && (
             <Devices
               d={device}
