@@ -1166,6 +1166,26 @@ button:active:not(:disabled),
 .library-book {
   min-width: 0;
 }
+.grid .library-book {
+  position: relative;
+  container-type: inline-size;
+}
+.grid .library-book .book-star {
+  position: absolute;
+  top: calc(150cqi + 7px);
+  right: -4px;
+}
+.grid .library-book .volume > div:not(.cover) {
+  padding-right: 30px;
+}
+.book-star svg[fill="currentColor"],
+.star-filter[aria-pressed="true"] svg {
+  color: #ae670c;
+}
+.star-filter[aria-pressed="true"] {
+  border-color: #c48b42;
+  background: #fff4dd;
+}
 .grid .library-book .volume {
   width: 100%;
 }
@@ -1220,7 +1240,7 @@ button:active:not(:disabled),
 .library-filters select {
   max-width: min(260px, 100%);
 }
-.library-filters button {
+.library-filters .primary {
   margin-left: auto;
 }
 .read-mark {

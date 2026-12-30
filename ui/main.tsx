@@ -4,6 +4,7 @@ import { useEffect, useState, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
   LibraryBig,
+  Star,
   WifiOff,
   Trash2,
   ListChecks,
@@ -28,6 +29,7 @@ import "@fontsource-variable/dm-sans";
 import "@fontsource/newsreader/500.css";
 import "./style.css";
 import {
+  StarButton,
   readerName,
   diskSize,
   type Volume,
@@ -202,6 +204,7 @@ function readRoute() {
       view === tabs.sync && Object.hasOwn(groupNames, group)
         ? (group as Group)
         : ("missing" as Group),
+    starred: view === tabs.library && params.get("starred") === "true",
     genre: view === tabs.library ? params.get("genre") || "" : "",
     status:
       view === tabs.library && (status === "read" || status === "unread")
@@ -220,7 +223,8 @@ function ReadMark({ book }: { book: Volume }) {
 }
 
 function App() {
-  const [{ view, scope, group, genre, status }, navigate] = useState(readRoute);
+  const [{ view, scope, group, genre, status, starred }, navigate] =
+    useState(readRoute);
   const [retrying, retryPending] = useState(false);
   const [q, search] = useState(""),
     [sort, order] = useState("recent"),
@@ -240,7 +244,7 @@ function App() {
   const device = useData<Device>("device", version, 1200);
   const health = useData<Health>("health", version, 5000, true);
   const genres = useData<string[]>("genres", version);
-  function filter(key: "genre" | "status", value: string) {
+  function filter(key: "genre" | "status" | "starred", value: string) {
     const url = new URL(location.href);
     if (value) url.searchParams.set(key, value);
     else url.searchParams.delete(key);
@@ -255,6 +259,7 @@ function App() {
         scope,
         genre,
         status,
+        starred: String(starred),
         page: String(page),
         sort,
         grouped: String(scope === "duplicates"),
@@ -281,6 +286,7 @@ function App() {
     url.searchParams.set("tab", key);
     url.searchParams.delete("genre");
     url.searchParams.delete("status");
+    url.searchParams.delete("starred");
     if (k) url.searchParams.set("scope", k);
     else url.searchParams.delete("scope");
     if (v === tabs.sync) url.searchParams.set("group", nextGroup);
@@ -548,6 +554,14 @@ function App() {
                   <option value="unread">Unread</option>
                   <option value="read">Read</option>
                 </select>
+                <button
+                  className="star-filter"
+                  aria-pressed={starred}
+                  onClick={() => filter("starred", starred ? "" : "true")}
+                >
+                  <Star fill={starred ? "currentColor" : "none"} />
+                  Starred
+                </button>
                 {scope !== "invalid" && bulkButton}
               </div>
               {scope === "capitalization" && !!data?.total && (
@@ -559,7 +573,7 @@ function App() {
               )}
               {data &&
                 !data.total &&
-                (!scope && !genre && !status && !q ? (
+                (!scope && !genre && !status && !starred && !q ? (
                   <button className="empty" onClick={select}>
                     <Illustration />
                     <h2>Start your library</h2>
@@ -626,6 +640,7 @@ function App() {
                                 </small>
                               </div>
                             </button>
+                            <StarButton book={b} refresh={refresh} />
                             {list && (
                               <button
                                 className="icon delete-book"
@@ -664,6 +679,7 @@ function App() {
                         {list && <small>{b.isbn}</small>}
                         {list && b.copy && <CheckCircle2 />}
                       </button>
+                      <StarButton book={b} refresh={refresh} />
                       {list && (
                         <button
                           className="icon delete-book"
@@ -762,6 +778,7 @@ function App() {
         <BulkUpdate
           genre={genre}
           status={status}
+          starred={starred}
           initialScope={scope}
           initialQuery={q}
           close={() => setBulk(false)}

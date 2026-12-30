@@ -119,6 +119,8 @@ def init():
             c.execute(
                 "alter table books add column has_read integer not null default 0"
             )
+        if "starred" not in columns:
+            c.execute("alter table books add column starred integer not null default 0")
         if "genres" not in columns:
             # Read only the package metadata once, without loading whole EPUBs.
             if not c.in_transaction:
@@ -413,8 +415,8 @@ def _ingest(data, filename, old, sources, *, match_metadata, raw_subjects=""):
             ),
         )
         c.execute(
-            """insert or replace into books(id,title,author,isbn,publisher,language,date,description,genres,path,hash,added,chapters,cover,sample,invalid,isbn_ok,title_author,has_read)
-        values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            """insert or replace into books(id,title,author,isbn,publisher,language,date,description,genres,path,hash,added,chapters,cover,sample,invalid,isbn_ok,title_author,has_read,starred)
+        values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 id,
                 *[fields[k] for k in FIELDS],
@@ -428,6 +430,7 @@ def _ingest(data, filename, old, sources, *, match_metadata, raw_subjects=""):
                 bool(isbn(fields["isbn"])),
                 key,
                 old["has_read"] if old else 0,
+                old["starred"] if old else 0,
             ),
         )
         if not error:
@@ -484,7 +487,7 @@ def duplicate_groups(c, where, args, order, page):
     # Search selects groups, but never hides the other members of a match.
     rows = c.execute(
         f"""
-        select id,title,author,cover,invalid,isbn,isbn_ok,copy,genres,has_read,path,publisher,date,
+        select id,title,author,cover,invalid,isbn,isbn_ok,copy,genres,has_read,starred,path,publisher,date,
                min(id) over (partition by title collate nocase, author collate nocase) as pair,
                ({where}) as hit
         from books where {FILTERS["duplicates"]} order by {order},id
@@ -538,16 +541,29 @@ def genre_options():
 
 
 def set_read(ids, read):
+    _set_flag(ids, "update books set has_read=? where id=?", read)
+
+
+def set_starred(ids, starred):
+    _set_flag(ids, "update books set starred=? where id=?", starred)
+
+
+def _set_flag(ids, statement, value):
     with lock, db() as c:
         for id in set(ids):
-            if not c.execute(
-                "update books set has_read=? where id=?", (read, id)
-            ).rowcount:
+            if not c.execute(statement, (value, id)).rowcount:
                 raise ValueError("Book not found. Refresh your selection.")
 
 
 def listing(
-    query="", scope="", page=0, sort="recent", grouped=False, genre="", status=""
+    query="",
+    scope="",
+    page=0,
+    sort="recent",
+    grouped=False,
+    genre="",
+    status="",
+    starred=False,
 ):
     import re
 
@@ -557,6 +573,8 @@ def listing(
     if genre:
         where += " and has_genre(genres, ?)"
         args.append(genre.casefold())
+    if starred:
+        where += " and starred=1"
     if status in ("read", "unread"):
         where += " and has_read=?"
         args.append(status == "read")
@@ -574,7 +592,7 @@ def listing(
             0
         ]
         rows = c.execute(
-            f"select id,title,author,cover,invalid,isbn,isbn_ok,copy,genres,has_read from books where {where} order by {order},id limit 48 offset ?",
+            f"select id,title,author,cover,invalid,isbn,isbn_ok,copy,genres,has_read,starred from books where {where} order by {order},id limit 48 offset ?",
             [*args, page * 48],
         )
         return {"total": total, "books": [dict(r) for r in rows]}

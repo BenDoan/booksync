@@ -14,9 +14,11 @@ The script creates a virtual environment, installs locked dependencies, builds t
 
 Use **Add books** or drop one or more EPUBs onto the page. Open a cover to read chapters, download the managed EPUB or edit its metadata. The browser reader displays text and local raster images with simplified formatting. Scripts, external content and publisher styles are excluded. BookSync does not track your page position. Page counts use EPUB page lists or page break markers. The ≈ symbol marks estimates based on 250 words per page. BookSync caches the count when you open the book. Use the trash icon on a list row, including in duplicate groups, or choose **Delete book** in book details. Check the file path before confirming. Deletion requires confirmation and permanently removes the library EPUB and its history. Copies on readers remain available.
 
-## Genres and reading status
+## Stars, genres and reading status
 
-Use the genre and read status filters together with library search. Both filters stay in the URL. In duplicate groups, BookSync shows the entire group when a member matches.
+Click the star beside a book or use **Star** in book details. **Starred** filters the library to your favorites. In **Bulk update**, use **Star selected** or **Unstar selected**. Stars are saved immediately in BookSync’s database and leave EPUBs and reader copies unchanged.
+
+Combine Starred, genre and read status filters with library search. All three filters stay in the URL. In duplicate groups, BookSync shows the entire group when a member matches.
 
 - Open a book and edit **Genres**. Separate genres with semicolons, as in `Travel; Memoir`. BookSync saves each genre as an EPUB subject. It reads existing subject tags on the first launch after upgrading and on import. BookSync groups recognized headings such as “Sci-Fi” and “Science fiction” under **Science Fiction**. Unrecognized subjects stay in metadata history. Import and upgrade leave the EPUB unchanged. You can enter custom genres manually.
 - Choose **Mark as read** or **Mark as unread** in book details. All books start unread. Opening a book leaves its status unchanged. Reading status is personal to this library and does not change EPUBs or sync to the reader.

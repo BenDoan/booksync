@@ -13,6 +13,7 @@ import {
 import {
   api,
   Cover,
+  StarButton,
   diskSize,
   Loading,
   Modal,
@@ -223,6 +224,7 @@ function Editor({
                 Read book
               </button>
             )}
+            <StarButton book={b} refresh={refresh} detail disabled={!!busy} />
             <button disabled={!!busy} onClick={toggleRead}>
               {hasRead && <Check />}
               {busy === "Updating…"
