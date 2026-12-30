@@ -501,6 +501,20 @@ class Storage(unittest.TestCase):
         s.init()
         self.assertEqual(s.listing(status="read")["total"], 2)
 
+    def test_full_title_list(self):
+        with TestClient(app) as api:
+            self.assertEqual(api.get("/api/book-titles").json(), [])
+        titles = ["zebra", "Apple", "Apple", "Été", "Two\nlines"] + [
+            f"Book {i}" for i in range(49)
+        ]
+        with s.db() as c:
+            c.executemany("insert into books(id,title) values (?,?)", enumerate(titles))
+        with TestClient(app) as api:
+            result = api.get("/api/book-titles").raise_for_status().json()
+        self.assertEqual(
+            result, sorted([t.replace("\n", " ") for t in titles], key=str.casefold)
+        )
+
     def test_starred_books(self):
         first = s.ingest(fixture("First"), "first")
         second = s.ingest(fixture("Second"), "second")

@@ -14,6 +14,10 @@ The script creates a virtual environment, installs locked dependencies, builds t
 
 Use **Add books** or drop one or more EPUBs onto the page. Open a cover to read chapters, download the managed EPUB or edit its metadata. The browser reader displays text and local raster images with simplified formatting. Scripts, external content and publisher styles are excluded. BookSync does not track your page position. Page counts use EPUB page lists or page break markers. The ≈ symbol marks estimates based on 250 words per page. BookSync caches the count when you open the book. Use the trash icon on a list row, including in duplicate groups, or choose **Delete book** in book details. Check the file path before confirming. Deletion requires confirmation and permanently removes the library EPUB and its history. Copies on readers remain available.
 
+## Print book titles
+
+Open **Utils** and choose **Print titles** or **Download .txt**. Both include the entire library in alphabetical order, one title per book, including repeated titles. Library filters do not affect this list.
+
 ## Stars, genres and reading status
 
 Click the star beside a book or use **Star** in book details. **Starred** filters the library to your favorites. In **Bulk update**, use **Star selected** or **Unstar selected**. Stars are saved immediately in BookSync’s database and leave EPUBs and reader copies unchanged.

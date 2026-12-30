@@ -155,6 +155,11 @@ def books(
     return s.listing(q, scope, page, sort, grouped, genre, status, starred)
 
 
+@app.get("/api/book-titles")
+def book_titles():
+    return s.book_titles()
+
+
 @app.get("/api/genres")
 def genre_options():
     return s.genre_options()

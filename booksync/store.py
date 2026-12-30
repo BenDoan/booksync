@@ -531,6 +531,14 @@ def duplicate_groups(c, where, args, order, page):
     )
 
 
+def book_titles():
+    with db() as c:
+        titles = [
+            " ".join(row[0].split()) for row in c.execute("select title from books")
+        ]
+    return sorted(titles, key=str.casefold)
+
+
 def genre_options():
     with db() as c:
         tags = {}
