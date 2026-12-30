@@ -13,6 +13,7 @@ from xml.sax.saxutils import escape
 import httpx
 from ebooklib import epub
 from fastapi.testclient import TestClient
+from lxml import etree
 from PIL import Image
 
 from booksync import crossink, metadata, sync
@@ -585,6 +586,39 @@ class Storage(unittest.TestCase):
         self.assertEqual(usage.pop("largest"), [])
         self.assertEqual(usage.pop("total"), sum(usage.values()))
         self.assertGreater(usage["other"], 0)
+
+    def test_replace_cover_with_manifest_comments(self):
+        book = Book(fixture())
+        book.manifest.insert(0, etree.Comment("illustrations"))
+        data = book.rewrite({"date": "1984"})
+        book_id = s.ingest(data, "comments.epub")
+        jpeg = io.BytesIO()
+        Image.new("RGB", (100, 150)).save(jpeg, "JPEG")
+        fields = {"isbn": "9782830216080", "date": "1985"}
+        match = {
+            "fields": fields,
+            "cover": "https://covers.openlibrary.org/b/id/1-L.jpg",
+            "url": "https://openlibrary.org/books/OL12609748M.json",
+        }
+        with (
+            patch.object(metadata, "lookup", return_value=match),
+            patch.object(metadata, "cached", return_value=jpeg.getvalue()),
+            TestClient(app) as api,
+        ):
+            response = api.patch(
+                f"/api/books/{book_id}",
+                json={
+                    "fields": fields,
+                    "code": "OL12609748M",
+                    "selected": ["date", "cover", "isbn"],
+                    "hash": s.get(book_id)["hash"],
+                },
+            )
+        self.assertEqual(response.status_code, 200)
+        saved = Book((s.ROOT / s.get(book_id)["path"]).read_bytes())
+        self.assertEqual(saved.fields["date"], "1985")
+        self.assertEqual(saved.fields["isbn"], fields["isbn"])
+        self.assertEqual(Image.open(io.BytesIO(saved.cover())).format, "JPEG")
 
     def test_pages_with_chapter_comments(self):
         markup = "<!-- pagebreak --><?editor note?>"

@@ -356,7 +356,7 @@ class Book:
                     key = "bs" + digest(pic)[:16]
                     name = key + (".png" if media == "image/png" else ".jpg")
                     path = resolve(self.path, name)
-                    for item in self.manifest:
+                    for item in self.manifest.findall("{*}item"):
                         if "cover-image" in item.get("properties", ""):
                             item.set(
                                 "properties",
