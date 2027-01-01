@@ -51,6 +51,19 @@ def conversions(stop):
                 )
 
 
+page_requests = threading.Event()
+
+
+def page_worker(stop):
+    while not stop.is_set():
+        if page_requests.wait(0.5):
+            page_requests.clear()
+            try:
+                s.index_pages(stop)
+            except Exception:
+                log.exception("Page indexing failed")
+
+
 def metadata_worker(stop):
     while not stop.wait(0.3):
         try:
@@ -101,7 +114,7 @@ async def lifespan(app):
     app.state.stop = stop
     workers = [
         threading.Thread(target=f, args=(stop,), daemon=True)
-        for f in (metadata_worker, conversions, device_worker)
+        for f in (metadata_worker, conversions, device_worker, page_worker)
     ]
     for w in workers:
         w.start()
@@ -152,7 +165,10 @@ def books(
     status: str = "",
     starred: bool = False,
 ):
-    return s.listing(q, scope, page, sort, grouped, genre, status, starred)
+    result = s.listing(q, scope, page, sort, grouped, genre, status, starred)
+    if result.get("pages_pending"):
+        page_requests.set()
+    return result
 
 
 @app.get("/api/book-titles")
