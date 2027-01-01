@@ -216,6 +216,16 @@ function readRoute() {
     scope: view === tabs.library && Object.hasOwn(labels, scope) ? scope : "",
   };
 }
+function PageCount({ book }: { book: Volume }) {
+  return (
+    <small>
+      {book.pages == null
+        ? "Page count unavailable"
+        : `${book.estimated ? "≈ " : ""}${book.pages.toLocaleString()} ${book.pages === 1 ? "page" : "pages"}`}
+    </small>
+  );
+}
+
 function ReadMark({ book }: { book: Volume }) {
   if (!book.has_read) return null;
   return (
@@ -255,6 +265,8 @@ function App() {
     navigate(readRoute());
     setPage(0);
   }
+  const byPages = sort === "pages" || sort === "pages_desc";
+  const [pageRevision, updatePages] = useState(0);
   const data = useData<Library>(
     "books?" +
       new URLSearchParams({
@@ -267,8 +279,13 @@ function App() {
         sort,
         grouped: String(scope === "duplicates"),
       }),
-    version + (health?.ready || 0),
+    version + (health?.ready || 0) + pageRevision,
   );
+  useEffect(() => {
+    if (!data?.pages_pending || view !== tabs.library) return;
+    const timer = window.setTimeout(() => updatePages((n) => n + 1), 2000);
+    return () => window.clearTimeout(timer);
+  }, [data, view]);
   const bulkButton = (
     <button className="primary" onClick={() => setBulk(true)}>
       <ListChecks />
@@ -513,6 +530,8 @@ function App() {
                       <option value="recent">Recently added</option>
                       <option value="title">Title</option>
                       <option value="author">Author</option>
+                      <option value="pages">Fewest pages</option>
+                      <option value="pages_desc">Most pages</option>
                     </select>
                   </label>
                   <div className="switch">
@@ -568,6 +587,13 @@ function App() {
                 </button>
                 {scope !== "invalid" && bulkButton}
               </div>
+              {!!data?.pages_pending && (
+                <p role="status">
+                  Counting pages across the library ·{" "}
+                  {data.pages_pending.toLocaleString()} remaining. Results
+                  update automatically.
+                </p>
+              )}
               {scope === "capitalization" && !!data?.total && (
                 <p>
                   Open a book to see its suggested title, or use Bulk update to
@@ -630,6 +656,7 @@ function App() {
                               <div>
                                 <b>{b.title}</b>
                                 <small>{b.author}</small>
+                                {byPages && <PageCount book={b} />}
                                 <ReadMark book={b} />
                                 <small>
                                   {[b.publisher, b.date]
@@ -675,6 +702,7 @@ function App() {
                         <div>
                           <b>{b.title}</b>
                           <small>{b.author}</small>
+                          {byPages && <PageCount book={b} />}
                           <ReadMark book={b} />
                           {b.invalid && (
                             <span className="warning">Invalid EPUB</span>

@@ -16,6 +16,8 @@ export function diskSize(bytes: number) {
 }
 
 export type Volume = {
+  pages?: number | null;
+  estimated?: number | null;
   has_read: number;
   starred: number;
   genres: string;
@@ -31,6 +33,7 @@ export type Volume = {
 export type Library = {
   books: Volume[];
   total: number;
+  pages_pending?: number;
   group_count?: number;
   groups?: {
     reasons: string[];
@@ -43,9 +46,10 @@ export type Scan = ReaderIdentity & {
   at: number;
 };
 export function readerName(reader?: ReaderIdentity | null) {
-  return reader
-    ? "Xteink " + reader.device.replace(/^Xteink[ -]*/i, "")
-    : "Reader";
+  if (!reader) return "Reader";
+  const model = reader.device.trim().replace(/^Xteink[ -]*/i, "");
+  if (/^(?:boox[ -]*)?picco$/i.test(model)) return "Boox Picco";
+  return /^x[34]/i.test(model) ? "Xteink " + model : reader.device;
 }
 export type Device = {
   phase: string;

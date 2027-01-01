@@ -49,9 +49,9 @@ def exercise(url, reader):
         ("Third", ""),
         ("Fourth", ""),
     ]:
-        data = Book(fixture(title)).rewrite(
-            {"isbn": code, "publisher": "Original press"}
-        )
+        data = Book(
+            fixture(title, body="word " * 500 if title == "Third" else "Hello reader")
+        ).rewrite({"isbn": code, "publisher": "Original press"})
         ids[title] = store.ingest(data, title)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
@@ -74,6 +74,16 @@ def exercise(url, reader):
         expect(notice).to_have_count(0)
         expect(page.locator(".volume")).to_have_count(4)
         expect(page.get_by_role("heading", name="Library", exact=True)).to_be_visible()
+        sort = page.get_by_label("Sort", exact=True)
+        sort.select_option("pages_desc")
+        expect(page.locator(".volume").first).to_contain_text(
+            "≈ 3 pages", timeout=12000
+        )
+        expect(page.locator(".volume").first).to_contain_text("Third")
+        sort.select_option("pages")
+        expect(page.locator(".volume").last).to_contain_text("Third")
+        expect(page.locator(".volume").first).to_contain_text("≈ 1 page")
+        sort.select_option("recent")
         starred = page.get_by_role("button", name="Starred", exact=True)
         page.get_by_role("button", name="Star Second", exact=True).click()
         expect(
@@ -404,6 +414,25 @@ def exercise(url, reader):
         page.get_by_text("Connect & scan").click()
         expect(page.get_by_role("heading", name="Xteink X3")).to_be_visible()
         expect(page.get_by_text("Missing · 4")).to_be_visible()
+
+        def picco(route):
+            route.fulfill(
+                json={
+                    "phase": "Ready",
+                    "busy": False,
+                    "live": {
+                        "device": "picco",
+                        "version": "2.1.0-picco",
+                        "host": HOST,
+                    },
+                }
+            )
+
+        page.route("**/api/device", picco)
+        page.reload()
+        expect(page.get_by_role("heading", name="Boox Picco")).to_be_visible()
+        expect(page.get_by_text("Xteink", exact=False)).to_have_count(0)
+        page.unroute("**/api/device", picco)
 
         # A cached inventory remains useful even with the reader offline.
         def offline(route):

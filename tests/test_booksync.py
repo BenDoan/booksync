@@ -697,6 +697,47 @@ class Storage(unittest.TestCase):
                         response.json(), dict(pages=pages, estimated=estimated)
                     )
 
+    def test_page_sort(self):
+        short = s.ingest(fixture("Short"), "short")
+        long = s.ingest(fixture("Long", body="word " * 500), "long")
+        marked = s.ingest(
+            fixture(
+                "Marked",
+                body='<span role="doc-pagebreak"/>One<span role="doc-pagebreak"/>Two',
+            ),
+            "marked",
+        )
+        unknown = s.ingest(b"invalid", "invalid")
+        self.assertEqual(s.listing(sort="pages")["pages_pending"], 3)
+        s.index_pages(threading.Event())
+        rows = s.listing(sort="pages")
+        self.assertEqual(rows["pages_pending"], 0)
+        self.assertEqual(
+            [b["id"] for b in rows["books"]], [short, marked, long, unknown]
+        )
+        self.assertEqual([b["pages"] for b in rows["books"]], [1, 2, 3, None])
+        self.assertFalse(rows["books"][1]["estimated"])
+        self.assertTrue(rows["books"][2]["estimated"])
+        self.assertEqual(
+            [b["id"] for b in s.listing(sort="pages_desc")["books"]],
+            [long, marked, short, unknown],
+        )
+        with patch.object(s, "pagination", side_effect=AssertionError) as count:
+            s.index_pages(threading.Event())
+            count.assert_not_called()
+
+    def test_page_sort_failure(self):
+        book = s.ingest(fixture(), "a")
+        with (
+            patch.object(s, "pagination", side_effect=OSError),
+            self.assertLogs(level="ERROR"),
+        ):
+            s.index_pages(threading.Event())
+        self.assertEqual(s.listing(sort="pages")["pages_pending"], 0)
+        self.assertIsNone(s.listing(sort="pages")["books"][0]["pages"])
+        self.assertEqual(s.pagination(book)["pages"], 1)
+        self.assertEqual(s.listing(sort="pages")["books"][0]["pages"], 1)
+
     def test_pages_and_date(self):
         data = Book(fixture(body="word " * 500)).rewrite(
             {"date": "2025-01-02T23:00:00-07:00"}

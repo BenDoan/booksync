@@ -94,6 +94,7 @@ def init():
         create table if not exists outgoing(device text,path text,hash text,book text,revision text,primary key(device,path));
         create table if not exists remote(device text,path text,size int,hash text,book text,revision text,decision text,info text,primary key(device,path));
         create table if not exists requests(url text primary key,status text,body blob,until real,attempt int);
+        delete from pagination where pages is null;
         update jobs set status='queued' where status='running';
         """)
         if "error" not in {
@@ -244,14 +245,15 @@ def detail(id):
 
 
 def pagination(id):
-    # Only a book opened for viewing needs a full text pass.
+    # Release the library lock before parsing the chapter text.
     with lock, db() as c:
         book = get(id)
         if book["invalid"]:
             raise ValueError("Unreadable EPUB")
         sha = book["hash"]
         row = c.execute(
-            "select pages,estimated from pagination where hash=?", (sha,)
+            "select pages,estimated from pagination where hash=? and pages is not null",
+            (sha,),
         ).fetchone()
         if row:
             return dict(pages=row[0], estimated=bool(row[1]))
@@ -259,10 +261,32 @@ def pagination(id):
     result = Book(data).pages()
     with db() as c:
         c.execute(
-            "insert or ignore into pagination select hash,?,? from books where id=? and hash=?",
+            "insert or replace into pagination select hash,?,? from books where id=? and hash=?",
             (result["pages"], result["estimated"], id, sha),
         )
     return result
+
+
+MISSING_PAGES = """from books left join pagination using(hash)
+    where invalid='' and books.hash is not null and pagination.hash is null"""
+
+
+def index_pages(stop):
+    with db() as c:
+        pending = c.execute("select id,books.hash " + MISSING_PAGES).fetchall()
+    for id, sha in pending:
+        if stop.is_set():
+            break
+        try:
+            pagination(id)
+        except Exception:
+            logging.exception("Could not count pages for book %s", id)
+            # Skip this revision until restart. Opening the book can still retry.
+            with db() as c:
+                c.execute(
+                    "insert or ignore into pagination(hash) select hash from books where id=? and hash=?",
+                    (id, sha),
+                )
 
 
 def delete_book(id, expected_hash):
@@ -487,10 +511,10 @@ def duplicate_groups(c, where, args, order, page):
     # Search selects groups, but never hides the other members of a match.
     rows = c.execute(
         f"""
-        select id,title,author,cover,invalid,isbn,isbn_ok,copy,genres,has_read,starred,path,publisher,date,
+        select id,title,author,cover,invalid,isbn,isbn_ok,copy,genres,has_read,starred,path,publisher,date,pages,estimated,
                min(id) over (partition by title collate nocase, author collate nocase) as pair,
                ({where}) as hit
-        from books where {FILTERS["duplicates"]} order by {order},id
+        from books left join pagination using(hash) where {FILTERS["duplicates"]} order by {order},id
     """,
         args,
     )
@@ -590,20 +614,31 @@ def listing(
     if words:
         where += " and id in (select id from search where search match ?)"
         args.append(" ".join('"' + w + '"*' for w in words))
-    order = {"title": "title collate nocase", "author": "author collate nocase"}.get(
-        sort, "added desc"
-    )
+    order = {
+        "title": "title collate nocase",
+        "author": "author collate nocase",
+        "pages": "pages asc nulls last, title collate nocase",
+        "pages_desc": "pages desc nulls last, title collate nocase",
+    }.get(sort, "added desc")
     with db() as c:
+        c.execute("begin")
         if grouped:
-            return duplicate_groups(c, where, args, order, page)
-        total = c.execute("select count(*) from books where " + where, args).fetchone()[
-            0
-        ]
-        rows = c.execute(
-            f"select id,title,author,cover,invalid,isbn,isbn_ok,copy,genres,has_read,starred from books where {where} order by {order},id limit 48 offset ?",
-            [*args, page * 48],
-        )
-        return {"total": total, "books": [dict(r) for r in rows]}
+            result = duplicate_groups(c, where, args, order, page)
+        else:
+            total = c.execute(
+                "select count(*) from books where " + where, args
+            ).fetchone()[0]
+            rows = c.execute(
+                f"""select id,title,author,cover,invalid,isbn,isbn_ok,copy,genres,has_read,starred,pages,estimated
+                from books left join pagination using(hash) where {where} order by {order},id limit 48 offset ?""",
+                [*args, page * 48],
+            )
+            result = {"total": total, "books": [dict(r) for r in rows]}
+        if sort in ("pages", "pages_desc"):
+            result["pages_pending"] = c.execute(
+                "select count(*) " + MISSING_PAGES
+            ).fetchone()[0]
+        return result
 
 
 def disk_usage():
